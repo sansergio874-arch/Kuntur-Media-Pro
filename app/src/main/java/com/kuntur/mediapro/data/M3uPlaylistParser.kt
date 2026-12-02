@@ -4,7 +4,7 @@ import java.io.BufferedReader
 import java.io.Reader
 import java.security.MessageDigest
 
-/** Parser de listas IPTV M3U/M3U8 (cualquier tamaño razonable). */
+/** Parser de listas IPTV M3U/M3U8 en streaming (apto para listas enormes). */
 object M3uPlaylistParser {
     const val MAX_CHANNELS = 500_000
     private const val MAX_LINE_LENGTH = 65_536
@@ -12,12 +12,25 @@ object M3uPlaylistParser {
     fun parse(content: String): List<MediaItem> = parse(content.reader())
 
     fun parse(reader: Reader): List<MediaItem> {
-        val result = ArrayList<MediaItem>(4096)
-        val seenUrls = HashSet<String>(4096)
-        val input = if (reader is BufferedReader) reader else reader.buffered(64 * 1024)
+        val result = ArrayList<MediaItem>(1024)
+        parseStreaming(reader) { item ->
+            result.add(item)
+            result.size < MAX_CHANNELS
+        }
+        return result
+    }
+
+    /**
+     * Parsea línea a línea. [onItem] debe devolver false para detener.
+     * No acumula la lista completa en memoria.
+     */
+    fun parseStreaming(reader: Reader, onItem: (MediaItem) -> Boolean) {
+        val seenUrls = HashSet<String>(8192)
+        val input = if (reader is BufferedReader) reader else reader.buffered(128 * 1024)
         var title: String? = null
         var logo: String? = null
         var group: String? = null
+        var count = 0
 
         while (true) {
             val rawLine = input.readLine() ?: break
@@ -38,7 +51,7 @@ object M3uPlaylistParser {
                         title = null; logo = null; group = null
                         continue
                     }
-                    if (result.size >= MAX_CHANNELS) break
+                    if (count >= MAX_CHANNELS) break
                     val streamTitle = title?.takeIf { it.isNotBlank() }
                         ?: group?.takeIf { it.isNotBlank() }
                         ?: normalizedUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Canal" }
@@ -46,23 +59,22 @@ object M3uPlaylistParser {
                     val logoOk = logo?.takeIf {
                         it.startsWith("https://", true) || it.startsWith("http://", true)
                     }
-                    result.add(
-                        MediaItem(
-                            id = "iptv_${stableId(normalizedUrl)}",
-                            title = streamTitle.take(120),
-                            category = category,
-                            streamUrl = normalizedUrl,
-                            isPremium = false,
-                            logoUrl = logoOk
-                        )
+                    val item = MediaItem(
+                        id = "iptv_${stableId(normalizedUrl)}",
+                        title = streamTitle.take(120),
+                        category = category,
+                        streamUrl = normalizedUrl,
+                        isPremium = false,
+                        logoUrl = logoOk
                     )
+                    count++
+                    if (!onItem(item)) break
                     title = null
                     logo = null
                     group = null
                 }
             }
         }
-        return result
     }
 
     private fun isStreamUrl(line: String): Boolean {
