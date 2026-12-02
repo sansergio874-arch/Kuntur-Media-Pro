@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import java.io.Reader
 
 /**
  * Catálogo: base oficial en memoria + listas grandes en SQLite.
@@ -21,7 +22,6 @@ object PlaylistCatalog {
         try { addAll(MediaRepository.movies) } catch (_: Throwable) {}
     }
 
-    /** Contadores reactivos para la pantalla de inicio (listas grandes). */
     val dbRadioCount = mutableStateOf(0)
     val dbChannelCount = mutableStateOf(0)
     val dbMovieCount = mutableStateOf(0)
@@ -59,7 +59,6 @@ object PlaylistCatalog {
         }
         loaded = true
         try {
-            // Migración: si hay cache JSON antigua pequeña, importarla
             val legacy = CatalogStore.loadAllItems(context)
             if (legacy.isNotEmpty() && ChannelDatabase.get(context).totalCount() == 0) {
                 ChannelDatabase.get(context).insertBatch(legacy, "legacy")
@@ -69,9 +68,44 @@ object PlaylistCatalog {
     }
 
     /**
-     * Importa lista completa a SQLite por lotes (seguro con 100k–300k canales).
-     * No llena SnapshotStateList con todos los ítems.
+     * Importa desde un Reader en streaming → SQLite (sin lista completa en RAM).
      */
+    fun importStreaming(context: Context, sourceUrl: String, reader: Reader): Triple<Int, Int, Int> {
+        val key = CatalogStore.sourceKey(sourceUrl)
+        val db = ChannelDatabase.get(context)
+        // Quitar importación previa de la misma fuente
+        try { db.removeSource(sourceUrl) } catch (_: Throwable) {}
+
+        var r = 0
+        var c = 0
+        var m = 0
+        val batch = ArrayList<MediaItem>(500)
+
+        fun flush() {
+            if (batch.isEmpty()) return
+            db.insertBatch(ArrayList(batch), key)
+            batch.clear()
+        }
+
+        M3uPlaylistParser.parseStreaming(reader) { item ->
+            when (item.category.lowercase()) {
+                "radio" -> r++
+                "película", "pelicula" -> m++
+                else -> c++
+            }
+            batch.add(item)
+            if (batch.size >= 500) flush()
+            true
+        }
+        flush()
+
+        val total = r + c + m
+        db.upsertSource(sourceUrl, key, total)
+        CatalogStore.saveSourceUrl(context, sourceUrl)
+        refreshCounts(context)
+        return Triple(r, c, m)
+    }
+
     fun importAndPersist(context: Context, sourceUrl: String, items: List<MediaItem>): Triple<Int, Int, Int> {
         val key = CatalogStore.sourceKey(sourceUrl)
         val db = ChannelDatabase.get(context)
@@ -107,7 +141,6 @@ object PlaylistCatalog {
         } catch (_: Throwable) {
             emptyList()
         }
-        // Prefijar base oficial solo en la primera página sin búsqueda
         if (offset == 0 && search.isBlank()) {
             val base = when (category.lowercase()) {
                 "radio" -> MediaRepository.radios
@@ -144,7 +177,6 @@ object PlaylistCatalog {
         } catch (_: Throwable) {}
     }
 
-    // Compat: imports antiguos en memoria (listas pequeñas)
     @Synchronized
     fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> = Snapshot.withMutableSnapshot {
         val existing = HashSet<String>().apply {
