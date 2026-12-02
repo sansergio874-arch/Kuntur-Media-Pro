@@ -2,12 +2,12 @@ package com.kuntur.mediapro.data
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 
 /**
- * Catálogo: base oficial + listas M3U importadas.
- * Las listas se guardan en disco y se cargan al abrir (sin re-descargar).
+ * Catálogo: base oficial en memoria + listas grandes en SQLite.
  */
 object PlaylistCatalog {
 
@@ -21,34 +21,137 @@ object PlaylistCatalog {
         try { addAll(MediaRepository.movies) } catch (_: Throwable) {}
     }
 
-    @Volatile
-    private var loadedFromDisk = false
+    /** Contadores reactivos para la pantalla de inicio (listas grandes). */
+    val dbRadioCount = mutableStateOf(0)
+    val dbChannelCount = mutableStateOf(0)
+    val dbMovieCount = mutableStateOf(0)
+    val dbTotalCount = mutableStateOf(0)
 
-    fun knownUrls(): HashSet<String> {
-        val set = HashSet<String>()
+    @Volatile private var loaded = false
+
+    fun refreshCounts(context: Context) {
         try {
-            radios.forEach { set.add(it.streamUrl) }
-            channels.forEach { set.add(it.streamUrl) }
-            movies.forEach { set.add(it.streamUrl) }
+            val db = ChannelDatabase.get(context)
+            dbRadioCount.value = db.countByCategory("Radio")
+            dbChannelCount.value = db.countByCategory("TV")
+            dbMovieCount.value = db.countByCategory("Película")
+            dbTotalCount.value = db.totalCount()
         } catch (_: Throwable) {}
-        return set
     }
 
-    /** Carga todo lo guardado en disco una sola vez (rápido, sin red). */
+    fun radioTotal(context: Context): Int = try {
+        MediaRepository.radios.size + ChannelDatabase.get(context).countByCategory("Radio")
+    } catch (_: Throwable) { radios.size }
+
+    fun channelTotal(context: Context): Int = try {
+        MediaRepository.channels.size + ChannelDatabase.get(context).countByCategory("TV")
+    } catch (_: Throwable) { channels.size }
+
+    fun movieTotal(context: Context): Int = try {
+        MediaRepository.movies.size + ChannelDatabase.get(context).countByCategory("Película")
+    } catch (_: Throwable) { movies.size }
+
     @Synchronized
     fun loadFromDisk(context: Context) {
-        if (loadedFromDisk) return
-        loadedFromDisk = true
+        if (loaded) {
+            refreshCounts(context)
+            return
+        }
+        loaded = true
         try {
-            val cached = CatalogStore.loadAllItems(context)
-            if (cached.isEmpty()) return
-            importItems(cached)
+            // Migración: si hay cache JSON antigua pequeña, importarla
+            val legacy = CatalogStore.loadAllItems(context)
+            if (legacy.isNotEmpty() && ChannelDatabase.get(context).totalCount() == 0) {
+                ChannelDatabase.get(context).insertBatch(legacy, "legacy")
+            }
+        } catch (_: Throwable) {}
+        refreshCounts(context)
+    }
+
+    /**
+     * Importa lista completa a SQLite por lotes (seguro con 100k–300k canales).
+     * No llena SnapshotStateList con todos los ítems.
+     */
+    fun importAndPersist(context: Context, sourceUrl: String, items: List<MediaItem>): Triple<Int, Int, Int> {
+        val key = CatalogStore.sourceKey(sourceUrl)
+        val db = ChannelDatabase.get(context)
+        var r = 0
+        var c = 0
+        var m = 0
+        val batch = ArrayList<MediaItem>(500)
+        fun flush() {
+            if (batch.isEmpty()) return
+            db.insertBatch(batch, key)
+            batch.clear()
+        }
+        for (item in items) {
+            if (item.streamUrl.isBlank()) continue
+            when (item.category.lowercase()) {
+                "radio" -> r++
+                "película", "pelicula" -> m++
+                else -> c++
+            }
+            batch.add(item)
+            if (batch.size >= 500) flush()
+        }
+        flush()
+        db.upsertSource(sourceUrl, key, r + c + m)
+        CatalogStore.saveSourceUrl(context, sourceUrl)
+        refreshCounts(context)
+        return Triple(r, c, m)
+    }
+
+    fun queryPage(context: Context, category: String, offset: Int, limit: Int, search: String = ""): List<MediaItem> {
+        val page = try {
+            ChannelDatabase.get(context).queryPage(category, offset, limit, search)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        // Prefijar base oficial solo en la primera página sin búsqueda
+        if (offset == 0 && search.isBlank()) {
+            val base = when (category.lowercase()) {
+                "radio" -> MediaRepository.radios
+                "película", "pelicula" -> MediaRepository.movies
+                else -> MediaRepository.channels
+            }
+            return base + page
+        }
+        return page
+    }
+
+    fun savedSources(context: Context): List<String> {
+        return try {
+            val fromDb = ChannelDatabase.get(context).listSources()
+            if (fromDb.isNotEmpty()) fromDb else CatalogStore.savedSources(context)
+        } catch (_: Throwable) {
+            CatalogStore.savedSources(context)
+        }
+    }
+
+    fun removeSource(context: Context, url: String) {
+        try {
+            ChannelDatabase.get(context).removeSource(url)
+            CatalogStore.removeSourceUrl(context, url)
+            refreshCounts(context)
         } catch (_: Throwable) {}
     }
 
+    fun clearImported(context: Context) {
+        try {
+            ChannelDatabase.get(context).clearAll()
+            CatalogStore.clearAll(context)
+            refreshCounts(context)
+        } catch (_: Throwable) {}
+    }
+
+    // Compat: imports antiguos en memoria (listas pequeñas)
     @Synchronized
     fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> = Snapshot.withMutableSnapshot {
-        val existing = knownUrls()
+        val existing = HashSet<String>().apply {
+            radios.forEach { add(it.streamUrl) }
+            channels.forEach { add(it.streamUrl) }
+            movies.forEach { add(it.streamUrl) }
+        }
         val newRadios = ArrayList<MediaItem>()
         val newChannels = ArrayList<MediaItem>()
         val newMovies = ArrayList<MediaItem>()
@@ -64,47 +167,5 @@ object PlaylistCatalog {
         if (newChannels.isNotEmpty()) channels.addAll(newChannels)
         if (newMovies.isNotEmpty()) movies.addAll(newMovies)
         Triple(newRadios.size, newChannels.size, newMovies.size)
-    }
-
-    /** Importa, guarda en disco de forma definitiva y actualiza el catálogo en memoria. */
-    fun importAndPersist(context: Context, sourceUrl: String, items: List<MediaItem>): Triple<Int, Int, Int> {
-        CatalogStore.writeItems(context, sourceUrl, items)
-        return importItems(items)
-    }
-
-    fun saveSource(context: Context, url: String) {
-        CatalogStore.saveSourceUrl(context, url)
-    }
-
-    fun removeSource(context: Context, url: String) {
-        try {
-            CatalogStore.removeSourceUrl(context, url)
-            rebuildFromDisk(context)
-        } catch (_: Throwable) {}
-    }
-
-    fun savedSources(context: Context): List<String> = CatalogStore.savedSources(context)
-
-    fun clearImported(context: Context) {
-        try {
-            CatalogStore.clearAll(context)
-            resetToBase()
-            loadedFromDisk = true
-        } catch (_: Throwable) {}
-    }
-
-    private fun rebuildFromDisk(context: Context) {
-        resetToBase()
-        loadedFromDisk = false
-        loadFromDisk(context)
-    }
-
-    private fun resetToBase() {
-        radios.clear()
-        channels.clear()
-        movies.clear()
-        try { radios.addAll(MediaRepository.radios) } catch (_: Throwable) {}
-        try { channels.addAll(MediaRepository.channels) } catch (_: Throwable) {}
-        try { movies.addAll(MediaRepository.movies) } catch (_: Throwable) {}
     }
 }
