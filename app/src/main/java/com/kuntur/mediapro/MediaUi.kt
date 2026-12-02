@@ -235,7 +235,7 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp).background(Color.Black.copy(0.8f), RoundedCornerShape(12.dp)).padding(20.dp)) {
                     Text(errorMsg!!, color = Color(0xFFFF8A80), fontSize = 14.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { errorMsg = null; try { player.prepare(); player.playWhenReady = true; player.play() } catch (_: Exception) {} }, colors = ButtonDefaults.buttonColors(containerColor = GoldUi)) { Text("Reintentar", color = NavyUi) }
+                    Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = GoldUi)) { Text("Volver a la lista", color = NavyUi) }
                 }
             }
         }
