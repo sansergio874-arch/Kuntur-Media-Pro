@@ -2,6 +2,7 @@ package com.kuntur.mediapro.data
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 
 /**
@@ -34,9 +35,10 @@ object PlaylistCatalog {
         return set
     }
 
-    fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> {
-        // Preparar el lote y publicar una sola actualización por categoría.
-        // Evita miles de notificaciones de Compose durante importaciones grandes.
+    @Synchronized
+    fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> = Snapshot.withMutableSnapshot {
+        // Preparar el lote fuera del hilo principal y publicar una sola actualización
+        // atómica por categoría para evitar ANR y recomposiciones repetidas.
         val existing = knownUrls()
         val newRadios = ArrayList<MediaItem>()
         val newChannels = ArrayList<MediaItem>()
@@ -52,7 +54,7 @@ object PlaylistCatalog {
         if (newRadios.isNotEmpty()) radios.addAll(newRadios)
         if (newChannels.isNotEmpty()) channels.addAll(newChannels)
         if (newMovies.isNotEmpty()) movies.addAll(newMovies)
-        return Triple(newRadios.size, newChannels.size, newMovies.size)
+        Triple(newRadios.size, newChannels.size, newMovies.size)
     }
 
     /** Guarda la URL de forma permanente. */
