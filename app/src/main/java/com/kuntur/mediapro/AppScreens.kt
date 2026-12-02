@@ -73,7 +73,7 @@ fun AppRoot(player: ExoPlayer) {
     LaunchedEffect(Unit) {
         try {
             PlaylistCatalog.savedSources(context).forEach { source ->
-                try { PlaylistCatalog.importItems(loadPlaylist(source)); yield() } catch (_: Throwable) {}
+                try { importPlaylistItems(loadPlaylist(source)); yield() } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {}
     }
@@ -114,7 +114,7 @@ fun AppRoot(player: ExoPlayer) {
                             try {
                                 val imported = loadPlaylist(playlistUrl.trim())
                                 if (imported.isEmpty()) error("La lista respondió correctamente, pero no contiene entradas M3U compatibles.")
-                                val (r, c, m) = PlaylistCatalog.importItems(imported)
+                                val (r, c, m) = importPlaylistItems(imported)
                                 PlaylistCatalog.saveSource(context, playlistUrl.trim())
                                 val total = r + c + m
                                 playlistMessage = if (total == 0) "La lista ya estaba importada; no hay enlaces nuevos." else "Lista importada: $r radios · $c canales · $m películas."
@@ -371,6 +371,9 @@ fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
         else LazyColumn { items(favItems, key = { it.id }) { MediaRow(item = it, onPlay = onPlay) } }
     }
 }
+
+private suspend fun importPlaylistItems(items: List<MediaItem>): Triple<Int, Int, Int> =
+    withContext(Dispatchers.Default) { PlaylistCatalog.importItems(items) }
 
 private suspend fun loadPlaylist(sourceUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
     require(sourceUrl.startsWith("https://", ignoreCase = true)) { "Use un enlace HTTPS directo a la lista M3U." }
