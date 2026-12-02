@@ -23,15 +23,9 @@ El workflow ejecuta `gradle testDebugUnitTest assembleDebug`, sube el APK como a
 
 Los enlaces de `MediaRepository` son fuentes de ejemplo y deben comprobarse periódicamente. No se deben presentar streams de prueba como canales oficiales. Sustituya o amplíe las fuentes únicamente con URLs públicas, estables y autorizadas por sus titulares. La disponibilidad y los cortes dependen también del servidor que entrega el stream y de la conexión del dispositivo.
 
-## Pagos y autenticación: limitaciones importantes
+## Acceso al contenido
 
-La selección de planes y el historial actual se guardan localmente. **Esto no verifica pagos ni protege contenido premium frente a manipulación del APK o del almacenamiento local.** Antes de cobrar o distribuir planes, implemente un backend HTTPS que:
-1. Verifique tokens de inicio de sesión en el servidor.
-2. Verifique comprobantes/operaciones de pago con un proceso administrativo seguro.
-3. Emita permisos de acceso firmados y con caducidad.
-4. Nunca confíe en un correo, una preferencia local o una llamada de la app para conceder rol de propietario.
-
-Actualmente no hay backend de autenticación, panel administrativo ni integración automática de verificación Yape. El número de pago mostrado en pantalla no constituye confirmación de una transacción.
+La aplicación no incluye planes de pago, cobros, Yape, historial de transacciones ni bloqueos por suscripción. El usuario puede reproducir las fuentes IPTV que importe y que sean compatibles.
 
 ## DRM
 
