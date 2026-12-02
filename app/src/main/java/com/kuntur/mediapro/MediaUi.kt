@@ -176,9 +176,9 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
     }
 
     val sectionLabel = when (item.category.lowercase()) {
-        "radio" -> "Reproductor de radio · segundo plano activo"
-        "tv" -> "Reproductor de canales · segundo plano activo"
-        else -> "Reproductor de películas"
+        "radio" -> "Kuntur Player · Radio en segundo plano"
+        "tv" -> "Kuntur Player · TV en vivo"
+        else -> "Kuntur Player · VOD"
     }
     val videoResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
 
@@ -261,7 +261,7 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
                 }
             }
             if (isRadio) Text("Puede minimizar la aplicación: la radio seguirá sonando.", color = Color.White.copy(0.5f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            else Text("Pantalla completa: sin franjas, sin barras del sistema.", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            else Text("Kuntur Player · pantalla completa sin barras del sistema.", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
     }
 
