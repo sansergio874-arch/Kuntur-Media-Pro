@@ -4,24 +4,24 @@ import java.io.BufferedReader
 import java.io.Reader
 import java.security.MessageDigest
 
-/** Parser incremental de listas IPTV M3U/M3U8 con clasificación por tipo. */
+/** Parser de listas IPTV M3U/M3U8 (cualquier tamaño razonable). */
 object M3uPlaylistParser {
-    const val MAX_CHANNELS = 100_000
-    private const val MAX_LINE_LENGTH = 16_384
+    const val MAX_CHANNELS = 500_000
+    private const val MAX_LINE_LENGTH = 65_536
 
     fun parse(content: String): List<MediaItem> = parse(content.reader())
 
     fun parse(reader: Reader): List<MediaItem> {
-        val result = ArrayList<MediaItem>()
-        val seenUrls = HashSet<String>()
-        val input = if (reader is BufferedReader) reader else reader.buffered()
+        val result = ArrayList<MediaItem>(4096)
+        val seenUrls = HashSet<String>(4096)
+        val input = if (reader is BufferedReader) reader else reader.buffered(64 * 1024)
         var title: String? = null
         var logo: String? = null
         var group: String? = null
 
         while (true) {
             val rawLine = input.readLine() ?: break
-            require(rawLine.length <= MAX_LINE_LENGTH) { "La lista contiene una línea demasiado larga (máximo 16 KB)." }
+            if (rawLine.length > MAX_LINE_LENGTH) continue
             val line = rawLine.trim()
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
@@ -29,29 +29,33 @@ object M3uPlaylistParser {
                     title = displayName.ifBlank {
                         attribute(line, "tvg-name") ?: attribute(line, "name").orEmpty()
                     }
-                    logo = attribute(line, "tvg-logo")
-                    group = attribute(line, "group-title")
+                    logo = attribute(line, "tvg-logo") ?: attribute(line, "logo")
+                    group = attribute(line, "group-title") ?: attribute(line, "group")
                 }
-                line.isNotBlank() && !line.startsWith("#") &&
-                    (line.startsWith("https://", true) || line.startsWith("http://", true)) -> {
-                    val streamTitle = title
+                line.isNotBlank() && !line.startsWith("#") && isStreamUrl(line) -> {
                     val normalizedUrl = line.substringBefore('|').trim()
-                    if (!streamTitle.isNullOrBlank() && normalizedUrl.isNotBlank() && seenUrls.add(normalizedUrl)) {
-                        require(result.size < MAX_CHANNELS) {
-                            "La lista supera el máximo de $MAX_CHANNELS entradas admitidas."
-                        }
-                        val category = classify(streamTitle, group, normalizedUrl)
-                        result.add(
-                            MediaItem(
-                                id = "iptv_${stableId(normalizedUrl)}",
-                                title = streamTitle.take(100),
-                                category = category,
-                                streamUrl = normalizedUrl,
-                                isPremium = false,
-                                logoUrl = logo?.takeIf { it.startsWith("https://", true) }
-                            )
-                        )
+                    if (normalizedUrl.isBlank() || !seenUrls.add(normalizedUrl)) {
+                        title = null; logo = null; group = null
+                        continue
                     }
+                    if (result.size >= MAX_CHANNELS) break
+                    val streamTitle = title?.takeIf { it.isNotBlank() }
+                        ?: group?.takeIf { it.isNotBlank() }
+                        ?: normalizedUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Canal" }
+                    val category = classify(streamTitle, group, normalizedUrl)
+                    val logoOk = logo?.takeIf {
+                        it.startsWith("https://", true) || it.startsWith("http://", true)
+                    }
+                    result.add(
+                        MediaItem(
+                            id = "iptv_${stableId(normalizedUrl)}",
+                            title = streamTitle.take(120),
+                            category = category,
+                            streamUrl = normalizedUrl,
+                            isPremium = false,
+                            logoUrl = logoOk
+                        )
+                    )
                     title = null
                     logo = null
                     group = null
@@ -61,10 +65,13 @@ object M3uPlaylistParser {
         return result
     }
 
-    /**
-     * Ordena cada entrada: Radio, Película o TV.
-     * Usa group-title, título y extensión de URL.
-     */
+    private fun isStreamUrl(line: String): Boolean {
+        val l = line.lowercase()
+        return l.startsWith("https://") || l.startsWith("http://") ||
+            l.startsWith("rtmp://") || l.startsWith("rtsp://") ||
+            l.startsWith("udp://") || l.startsWith("rtp://")
+    }
+
     fun classify(title: String, groupTitle: String?, url: String): String {
         val g = (groupTitle ?: "").lowercase()
         val t = title.lowercase()
@@ -72,7 +79,7 @@ object M3uPlaylistParser {
 
         val radioHints = listOf(
             "radio", "fm ", " am", "emisora", "music", "audio", "radio station",
-            "radios", "rádio", "estacion"
+            "radios", "rádio", "estacion", "estación"
         )
         val movieHints = listOf(
             "movie", "movies", "film", "films", "vod", "cinema", "película", "pelicula",
