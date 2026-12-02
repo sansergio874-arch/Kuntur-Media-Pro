@@ -315,7 +315,7 @@ fun SectionCard(title: String, subtitle: String, icon: ImageVector, onClick: () 
         colors = CardDefaults.cardColors(containerColor = CardBgS),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Row(modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = GoldS, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
