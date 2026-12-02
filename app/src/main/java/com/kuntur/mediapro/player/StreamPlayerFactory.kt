@@ -7,6 +7,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,16 +25,7 @@ object StreamPlayerFactory {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36 Kuntur/2.9"
 
-    fun create(context: Context): ExoPlayer {
-        return try {
-            createConfigured(context)
-        } catch (_: Throwable) {
-            ExoPlayer.Builder(context).build().apply {
-                playWhenReady = true
-                volume = 1f
-            }
-        }
-    }
+    fun create(context: Context): ExoPlayer = createConfigured(context)
 
     private fun createConfigured(context: Context): ExoPlayer {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -114,6 +106,20 @@ object StreamPlayerFactory {
 
     fun humanError(error: PlaybackException?): String {
         if (error == null) return "Error de reproducción"
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                val code = cause.responseCode
+                return when (code) {
+                    401 -> "La emisora requiere autorización. Compruebe el enlace y sus credenciales."
+                    403 -> "El servidor de la emisora bloqueó la solicitud (HTTP 403). Puede exigir permisos, región o cabeceras del proveedor."
+                    404 -> "La emisora no encontró el stream (HTTP 404). El enlace puede estar vencido o haber cambiado."
+                    in 500..599 -> "El servidor de la emisora está temporalmente fuera de servicio (HTTP " + code + ")."
+                    else -> "El servidor rechazó el stream (HTTP " + code + ")."
+                }
+            }
+            cause = cause.cause
+        }
         val msg = error.message.orEmpty()
         if (msg.contains("WAKE_LOCK", ignoreCase = true)) {
             return "Falta permiso WAKE_LOCK. Reinstale la app actualizada."
