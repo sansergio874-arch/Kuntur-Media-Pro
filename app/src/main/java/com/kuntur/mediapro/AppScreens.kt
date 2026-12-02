@@ -32,9 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
-import com.kuntur.mediapro.billing.BillingConfig
-import com.kuntur.mediapro.billing.DeviceId
-import com.kuntur.mediapro.billing.PurchaseManager
 import com.kuntur.mediapro.data.FavoritesManager
 import com.kuntur.mediapro.data.M3uPlaylistParser
 import com.kuntur.mediapro.data.MediaItem
@@ -55,10 +52,7 @@ private val NavyMidS = Color(0xFF132337)
 private val CardBgS = Color(0xFF1A2D45)
 private val GoldS = Color(0xFFE8B923)
 
-enum class AppSection { HOME, BROWSE, PLAYER, PLANS, FAVORITES, SETTINGS, TRANSLATOR }
-
-fun canAccess(context: Context, item: MediaItem): Boolean =
-    try { PurchaseManager.canAccess(context, item) } catch (_: Throwable) { true }
+enum class AppSection { HOME, BROWSE, PLAYER, FAVORITES, SETTINGS, TRANSLATOR }
 
 @Composable
 fun AppRoot(player: ExoPlayer) {
@@ -67,7 +61,6 @@ fun AppRoot(player: ExoPlayer) {
     var showSplash by remember { mutableStateOf(true) }
     var section by remember { mutableStateOf(AppSection.HOME) }
     var currentItem by remember { mutableStateOf<MediaItem?>(null) }
-    var accessDeniedMessage by remember { mutableStateOf<String?>(null) }
     var playErrorMessage by remember { mutableStateOf<String?>(null) }
     var browseInitialPage by remember { mutableStateOf(0) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
@@ -133,21 +126,12 @@ fun AppRoot(player: ExoPlayer) {
                 dismissButton = { TextButton(onClick = { if (!importingPlaylist) showPlaylistDialog = false }) { Text("Cerrar") } }
             )
         }
-        if (accessDeniedMessage != null) {
-            AlertDialog(onDismissRequest = { accessDeniedMessage = null }, title = { Text("Contenido Premium") }, text = { Text(accessDeniedMessage!!) },
-                confirmButton = { Button(onClick = { accessDeniedMessage = null; section = AppSection.SETTINGS }, colors = ButtonDefaults.buttonColors(containerColor = GoldS)) { Text("Ir a Configuraciones", color = NavyS) } },
-                dismissButton = { TextButton(onClick = { accessDeniedMessage = null }) { Text("Cerrar", color = GoldS) } })
-        }
         if (playErrorMessage != null) {
             AlertDialog(onDismissRequest = { playErrorMessage = null }, title = { Text("Error de reproducción") }, text = { Text(playErrorMessage!!) },
                 confirmButton = { Button(onClick = { playErrorMessage = null }, colors = ButtonDefaults.buttonColors(containerColor = GoldS)) { Text("Aceptar", color = NavyS) } })
         }
 
         fun startPlayback(item: MediaItem) {
-            if (!canAccess(context, item)) {
-                accessDeniedMessage = "Contenido Premium. Active un plan desde Configuraciones tras el pago por Yape."
-                return
-            }
             currentItem = item
             section = AppSection.PLAYER
             try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
@@ -164,13 +148,11 @@ fun AppRoot(player: ExoPlayer) {
             AppSection.PLAYER -> if (currentItem != null) {
                 PlayerScreen(item = currentItem!!, player = player, onBack = { section = AppSection.BROWSE }, onStop = { try { player.stop(); player.clearMediaItems() } catch (_: Exception) {}; section = AppSection.BROWSE }, onToggleFavorite = { FavoritesManager.toggle(context, currentItem!!.id) })
             } else { section = AppSection.HOME }
-            AppSection.PLANS -> PlansScreen(onBack = { section = AppSection.SETTINGS })
             AppSection.FAVORITES -> FavoritesScreen(onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.SETTINGS -> SettingsScreen(
                 onBack = { section = AppSection.HOME },
                 onClearAll = { PlaylistCatalog.clearImported(context) },
-                onRemoveOne = { url -> PlaylistCatalog.removeSource(context, url) },
-                onPlans = { section = AppSection.PLANS }
+                onRemoveOne = { url -> PlaylistCatalog.removeSource(context, url) }
             )
             AppSection.TRANSLATOR -> TranslatorScreen(onBack = { section = AppSection.HOME })
             AppSection.BROWSE -> BrowsePagerScreen(initialPage = browseInitialPage, onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
@@ -249,16 +231,11 @@ fun HomeHub(
 fun SettingsScreen(
     onBack: () -> Unit,
     onClearAll: () -> Unit,
-    onRemoveOne: (String) -> Unit,
-    onPlans: () -> Unit = {}
+    onRemoveOne: (String) -> Unit
 ) {
     val context = LocalContext.current
     var showClearConfirm by remember { mutableStateOf(false) }
     var sources by remember { mutableStateOf(try { PlaylistCatalog.savedSources(context) } catch (_: Throwable) { emptyList() }) }
-    var isOwner by remember { mutableStateOf(try { PurchaseManager.isOwnerDevice(context) } catch (_: Throwable) { false }) }
-    var unlockPin by remember { mutableStateOf("") }
-    var unlockMsg by remember { mutableStateOf<String?>(null) }
-    val deviceId = remember { try { DeviceId.get(context) } catch (_: Throwable) { "—" } }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -292,18 +269,8 @@ fun SettingsScreen(
             Column(Modifier.padding(16.dp)) {
                 Text("Versión 2.9", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("ID de este dispositivo", color = Color.White.copy(0.55f), fontSize = 12.sp)
-                Text(deviceId, color = GoldS, fontSize = 12.sp)
+                Text("Aplicación de entretenimiento IPTV", color = Color.White.copy(0.65f), fontSize = 12.sp)
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = onPlans,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = CardBgS),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text("Planes Premium y Yape", color = GoldS, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(16.dp))
         Text("Listas importadas", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -334,47 +301,6 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
             ) { Text("Eliminar todas las listas", color = Color.White) }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Yape: ${BillingConfig.YAPE_NUMBER}", color = GoldS, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(16.dp))
-        if (!isOwner) {
-            Text("Acceso técnico", color = Color.White.copy(0.4f), fontSize = 12.sp)
-            OutlinedTextField(
-                value = unlockPin,
-                onValueChange = { unlockPin = it },
-                label = { Text("Código") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    try {
-                        if (PurchaseManager.unlockOwnerMode(context, unlockPin)) {
-                            isOwner = true
-                            unlockPin = ""
-                            unlockMsg = "Modo propietario activado."
-                        } else {
-                            unlockMsg = "Código incorrecto."
-                            unlockPin = ""
-                        }
-                    } catch (_: Throwable) {
-                        unlockMsg = "No se pudo activar."
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = CardBgS)
-            ) { Text("Confirmar", color = GoldS) }
-            unlockMsg?.let {
-                Text(it, color = Color(0xFF81C784), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-        } else {
-            Text("Modo propietario activo", color = Color(0xFF81C784), fontSize = 13.sp)
-            TextButton(onClick = {
-                try { PurchaseManager.lockOwnerMode(context) } catch (_: Throwable) {}
-                isOwner = false
-            }) { Text("Desactivar", color = Color.White.copy(0.5f)) }
         }
         Spacer(Modifier.height(12.dp))
         Text("Utilice únicamente fuentes autorizadas.", color = Color.White.copy(0.4f), fontSize = 12.sp)
