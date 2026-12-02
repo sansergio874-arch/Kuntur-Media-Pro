@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# Mantener una sola compilación activa por rama; los commits nuevos cancelan la anterior.
+concurrency:
+  group: kuntur-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,24 +40,17 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
 
-      - name: Build Debug APK (with retry)
+      - name: Build Debug APK (single build)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2g"
         run: |
           set -o pipefail
-          build_once() {
-            if [ -x ./gradlew ]; then
-              ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
-            else
-              gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
-            fi
-          }
-          if ! build_once; then
-            echo "=== Primer intento falló; reintentando en 15s ==="
-            sleep 15
-            build_once
+          if [ -x ./gradlew ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
+          else
+            gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
           fi
 
       - name: Show build errors on failure
