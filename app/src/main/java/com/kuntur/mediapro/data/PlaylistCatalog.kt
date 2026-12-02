@@ -35,30 +35,24 @@ object PlaylistCatalog {
     }
 
     fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> {
+        // Preparar el lote y publicar una sola actualización por categoría.
+        // Evita miles de notificaciones de Compose durante importaciones grandes.
         val existing = knownUrls()
-        var r = 0
-        var c = 0
-        var m = 0
+        val newRadios = ArrayList<MediaItem>()
+        val newChannels = ArrayList<MediaItem>()
+        val newMovies = ArrayList<MediaItem>()
         items.forEach { item ->
-            try {
-                if (!existing.add(item.streamUrl)) return@forEach
-                when (item.category.lowercase()) {
-                    "radio" -> {
-                        radios.add(item)
-                        r++
-                    }
-                    "película", "pelicula" -> {
-                        movies.add(item)
-                        m++
-                    }
-                    else -> {
-                        channels.add(item.copy(category = "TV"))
-                        c++
-                    }
-                }
-            } catch (_: Throwable) {}
+            if (item.streamUrl.isBlank() || !existing.add(item.streamUrl)) return@forEach
+            when (item.category.lowercase()) {
+                "radio" -> newRadios.add(item)
+                "película", "pelicula" -> newMovies.add(item)
+                else -> newChannels.add(item.copy(category = "TV"))
+            }
         }
-        return Triple(r, c, m)
+        if (newRadios.isNotEmpty()) radios.addAll(newRadios)
+        if (newChannels.isNotEmpty()) channels.addAll(newChannels)
+        if (newMovies.isNotEmpty()) movies.addAll(newMovies)
+        return Triple(newRadios.size, newChannels.size, newMovies.size)
     }
 
     /** Guarda la URL de forma permanente. */
