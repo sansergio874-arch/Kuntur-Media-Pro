@@ -78,7 +78,7 @@ fun MediaRow(item: MediaItem, onPlay: (MediaItem) -> Unit, onFavoriteChanged: ((
             Row(Modifier.weight(1f).clickable { onPlay(item) }, verticalAlignment = Alignment.CenterVertically) {
                 LogoImage(logoUrl = item.logoUrl, category = item.category, size = 48.dp, corner = 10.dp)
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
+                Column(modifier.weight(1f)) {
                     Text(item.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
                     Text(item.category, color = Color.White.copy(0.45f), fontSize = 12.sp)
                 }
@@ -127,6 +127,19 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         } catch (_: Throwable) {}
+    }
+
+    fun retryPlayback() {
+        try {
+            errorMsg = null
+            isBuffering = true
+            player.prepare()
+            player.playWhenReady = true
+            player.play()
+        } catch (_: Throwable) {
+            errorMsg = "No se pudo reintentar la reproducción."
+            isBuffering = false
+        }
     }
 
     LaunchedEffect(isFullscreen) {
@@ -234,8 +247,17 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
             if (errorMsg != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp).background(Color.Black.copy(0.8f), RoundedCornerShape(12.dp)).padding(20.dp)) {
                     Text(errorMsg!!, color = Color(0xFFFF8A80), fontSize = 14.sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = GoldUi)) { Text("Volver a la lista", color = NavyUi) }
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { retryPlayback() },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldUi)
+                        ) { Text("Reintentar", color = NavyUi) }
+                        OutlinedButton(
+                            onClick = onBack,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldUi)
+                        ) { Text("Volver a la lista") }
+                    }
                 }
             }
         }
