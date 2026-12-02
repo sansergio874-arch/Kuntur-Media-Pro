@@ -101,7 +101,7 @@ fun AppRoot(player: ExoPlayer) {
                 title = { Text("Agregar lista IPTV (M3U)") },
                 text = {
                     Column {
-                        Text("Pegue la URL HTTPS de su lista M3U autorizada.", fontSize = 13.sp)
+                        Text("Pegue el enlace HTTPS directo de una lista M3U autorizada. La importación se procesa en segundo plano.", fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, singleLine = true, label = { Text("URL M3U") }, enabled = !importingPlaylist)
                         playlistMessage?.let { Spacer(Modifier.height(8.dp)); Text(it, color = if (it.startsWith("Lista")) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -113,10 +113,11 @@ fun AppRoot(player: ExoPlayer) {
                         scope.launch {
                             try {
                                 val imported = loadPlaylist(playlistUrl.trim())
-                                PlaylistCatalog.saveSource(context, playlistUrl.trim())
+                                if (imported.isEmpty()) error("La lista respondió correctamente, pero no contiene entradas M3U compatibles.")
                                 val (r, c, m) = PlaylistCatalog.importItems(imported)
+                                PlaylistCatalog.saveSource(context, playlistUrl.trim())
                                 val total = r + c + m
-                                playlistMessage = if (total == 0) "No se encontraron entradas nuevas." else "Lista importada: $r radios · $c canales · $m películas."
+                                playlistMessage = if (total == 0) "La lista ya estaba importada; no hay enlaces nuevos." else "Lista importada: $r radios · $c canales · $m películas."
                             } catch (error: Exception) {
                                 playlistMessage = "No se pudo importar: ${error.message?.take(110) ?: "revise la URL"}"
                             } finally { importingPlaylist = false }
@@ -372,17 +373,32 @@ fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
 }
 
 private suspend fun loadPlaylist(sourceUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    require(sourceUrl.startsWith("https://", ignoreCase = true)) { "Use un enlace HTTPS directo a la lista M3U." }
     val connection = (URL(sourceUrl).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15000
-        readTimeout = 20000
+        connectTimeout = 12_000
+        readTimeout = 20_000
+        instanceFollowRedirects = true
         requestMethod = "GET"
-        setRequestProperty("User-Agent", "KunturMediaPro/2.9")
+        setRequestProperty("User-Agent", "KunturMediaPro/3.0")
+        setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/x-mpegurl, application/x-mpegURL, text/plain, */*")
     }
     try {
         connection.connect()
-        if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
+        val status = connection.responseCode
+        if (status !in 200..299) {
+            val detail = when (status) {
+                401 -> "HTTP 401: el servidor requiere autenticación."
+                403 -> "HTTP 403: el proveedor denegó el acceso a esta lista."
+                404 -> "HTTP 404: el enlace no existe o fue cambiado por el proveedor."
+                in 500..599 -> "HTTP $status: el servidor de la lista no está disponible."
+                else -> "HTTP $status: el servidor rechazó la solicitud."
+            }
+            error(detail)
+        }
+        val declaredLength = connection.contentLengthLong
+        require(declaredLength <= 64L * 1024L * 1024L || declaredLength < 0L) { "La lista supera el límite de 64 MB." }
         InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
-            M3uPlaylistParser.parse(reader.readText())
+            M3uPlaylistParser.parse(reader)
         }
     } finally {
         connection.disconnect()
