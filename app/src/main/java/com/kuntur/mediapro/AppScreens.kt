@@ -68,7 +68,6 @@ fun AppRoot(player: ExoPlayer) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     LaunchedEffect(Unit) { delay(1200); showSplash = false }
-    // Carga desde disco (rápido). No vuelve a descargar las listas.
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try { PlaylistCatalog.loadFromDisk(context) } catch (_: Throwable) {}
@@ -145,21 +144,46 @@ fun AppRoot(player: ExoPlayer) {
         }
 
         fun startPlayback(item: MediaItem) {
-            currentItem = item
-            section = AppSection.PLAYER
-            try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
             try {
-                val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
-                val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
-                player.stop(); player.clearMediaItems(); player.setMediaItem(mi); player.prepare(); player.playWhenReady = true; player.play()
-            } catch (e: Exception) {
-                playErrorMessage = e.message?.take(120) ?: "No se pudo iniciar la reproducción."
+                if (item.streamUrl.isBlank()) {
+                    playErrorMessage = "Este canal no tiene enlace de reproducción."
+                    return
+                }
+                currentItem = item
+                section = AppSection.PLAYER
+                try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
+                try {
+                    val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
+                    val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
+                    player.playWhenReady = false
+                    player.stop()
+                    player.clearMediaItems()
+                    player.setMediaItem(mi)
+                    player.prepare()
+                    player.playWhenReady = true
+                    player.play()
+                } catch (e: Throwable) {
+                    playErrorMessage = e.message?.take(120) ?: "No se pudo iniciar la reproducción."
+                }
+            } catch (e: Throwable) {
+                playErrorMessage = e.message?.take(80) ?: "Error al abrir el canal."
             }
         }
 
         when (section) {
             AppSection.PLAYER -> if (currentItem != null) {
-                PlayerScreen(item = currentItem!!, player = player, onBack = { section = AppSection.BROWSE }, onStop = { try { player.stop(); player.clearMediaItems() } catch (_: Exception) {}; section = AppSection.BROWSE }, onToggleFavorite = { FavoritesManager.toggle(context, currentItem!!.id) })
+                PlayerScreen(
+                    item = currentItem!!,
+                    player = player,
+                    onBack = { section = AppSection.BROWSE },
+                    onStop = {
+                        try { player.stop(); player.clearMediaItems() } catch (_: Throwable) {}
+                        section = AppSection.BROWSE
+                    },
+                    onToggleFavorite = {
+                        try { FavoritesManager.toggle(context, currentItem!!.id) } catch (_: Throwable) {}
+                    }
+                )
             } else { section = AppSection.HOME }
             AppSection.FAVORITES -> FavoritesScreen(onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.SETTINGS -> SettingsScreen(
