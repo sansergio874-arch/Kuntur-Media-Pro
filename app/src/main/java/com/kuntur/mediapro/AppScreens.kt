@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -87,9 +86,20 @@ fun AppRoot(player: ExoPlayer) {
                 Spacer(Modifier.height(24.dp))
                 Text("Kuntur Media Pro", color = GoldS, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
                 Spacer(Modifier.height(12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Home, null, tint = GoldS) }, label = { Text("Inicio", color = Color.White) }, selected = section == AppSection.HOME, onClick = { section = AppSection.HOME; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Mic, null, tint = GoldS) }, label = { Text("Traductor", color = Color.White) }, selected = section == AppSection.TRANSLATOR, onClick = { section = AppSection.TRANSLATOR; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Settings, null, tint = GoldS) }, label = { Text("Configuraciones", color = Color.White) }, selected = section == AppSection.SETTINGS, onClick = { section = AppSection.SETTINGS; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Home, null, tint = GoldS) },
+                    label = { Text("Inicio", color = Color.White) },
+                    selected = section == AppSection.HOME,
+                    onClick = { section = AppSection.HOME; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Settings, null, tint = GoldS) },
+                    label = { Text("Configuraciones", color = Color.White) },
+                    selected = section == AppSection.SETTINGS,
+                    onClick = { section = AppSection.SETTINGS; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
                 Spacer(Modifier.weight(1f))
                 Text("Fuentes autorizadas únicamente", color = Color.White.copy(0.4f), fontSize = 11.sp, modifier = Modifier.padding(20.dp))
             }
@@ -155,7 +165,7 @@ fun AppRoot(player: ExoPlayer) {
                 onClearAll = { PlaylistCatalog.clearImported(context) },
                 onRemoveOne = { url -> PlaylistCatalog.removeSource(context, url) }
             )
-            AppSection.TRANSLATOR -> TranslatorScreen(onBack = { section = AppSection.HOME })
+            AppSection.TRANSLATOR -> { section = AppSection.HOME }
             AppSection.BROWSE -> BrowsePagerScreen(initialPage = browseInitialPage, onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.HOME -> HomeHub(
                 radioCount = try { PlaylistCatalog.radios.size } catch (_: Throwable) { 0 },
