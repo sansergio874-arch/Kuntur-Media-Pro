@@ -37,8 +37,6 @@ object PlaylistCatalog {
 
     @Synchronized
     fun importItems(items: List<MediaItem>): Triple<Int, Int, Int> = Snapshot.withMutableSnapshot {
-        // Preparar el lote fuera del hilo principal y publicar una sola actualización
-        // atómica por categoría para evitar ANR y recomposiciones repetidas.
         val existing = knownUrls()
         val newRadios = ArrayList<MediaItem>()
         val newChannels = ArrayList<MediaItem>()
@@ -61,20 +59,26 @@ object PlaylistCatalog {
     fun saveSource(context: Context, url: String) {
         try {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val set = prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty().toMutableSet()
+            val set = HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty())
             set.add(url.trim())
-            prefs.edit().putStringSet(KEY_SOURCES, set).apply()
+            prefs.edit().putStringSet(KEY_SOURCES, set).commit()
         } catch (_: Throwable) {}
     }
 
-    /** Elimina una URL específica y recarga el catálogo base. */
+    /**
+     * Elimina una URL específica, limpia el catálogo y deja solo la base.
+     * Las demás listas se recargan al reiniciar la app (LaunchedEffect).
+     */
     fun removeSource(context: Context, url: String) {
         try {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val set = prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty().toMutableSet()
-            set.remove(url.trim())
-            prefs.edit().putStringSet(KEY_SOURCES, set).apply()
-            // Restaurar base y dejar que el resto de fuentes se recarguen al reiniciar o manualmente
+            // Copia nueva del set (evita el bug de SharedPreferences con el mismo Set)
+            val set = HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty())
+            val target = url.trim()
+            set.remove(target)
+            // También intentar sin espacios / con variaciones
+            set.removeAll { it.trim() == target }
+            prefs.edit().putStringSet(KEY_SOURCES, set).commit()
             resetToBase()
         } catch (_: Throwable) {}
     }
@@ -82,7 +86,7 @@ object PlaylistCatalog {
     fun savedSources(context: Context): List<String> {
         return try {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            prefs.getStringSet(KEY_SOURCES, emptySet())?.toList().orEmpty()
+            HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty()).toList()
         } catch (_: Throwable) {
             emptyList()
         }
@@ -91,7 +95,7 @@ object PlaylistCatalog {
     /** Elimina todas las listas importadas y restaura el catálogo base. */
     fun clearImported(context: Context) {
         try {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
             resetToBase()
         } catch (_: Throwable) {}
     }
