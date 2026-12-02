@@ -41,7 +41,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -69,12 +68,11 @@ fun AppRoot(player: ExoPlayer) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     LaunchedEffect(Unit) { delay(1200); showSplash = false }
+    // Carga desde disco (rápido). No vuelve a descargar las listas.
     LaunchedEffect(Unit) {
-        try {
-            PlaylistCatalog.savedSources(context).forEach { source ->
-                try { importPlaylistItems(loadPlaylist(source)); yield() } catch (_: Throwable) {}
-            }
-        } catch (_: Throwable) {}
+        withContext(Dispatchers.IO) {
+            try { PlaylistCatalog.loadFromDisk(context) } catch (_: Throwable) {}
+        }
     }
 
     if (showSplash) { SplashScreen(); return }
@@ -111,28 +109,32 @@ fun AppRoot(player: ExoPlayer) {
                 title = { Text("Agregar lista IPTV (M3U)") },
                 text = {
                     Column {
-                        Text("Pegue el enlace HTTPS directo de una lista M3U autorizada. La importación se procesa en segundo plano.", fontSize = 13.sp)
+                        Text("Pegue el enlace M3U (http o https). Se guarda en el teléfono y no se vuelve a descargar al abrir la app.", fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, singleLine = true, label = { Text("URL M3U") }, enabled = !importingPlaylist)
                         playlistMessage?.let { Spacer(Modifier.height(8.dp)); Text(it, color = if (it.startsWith("Lista")) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                     }
                 },
                 confirmButton = {
-                    Button(enabled = !importingPlaylist && playlistUrl.startsWith("https://", true), onClick = {
-                        importingPlaylist = true; playlistMessage = null
-                        scope.launch {
-                            try {
-                                val imported = loadPlaylist(playlistUrl.trim())
-                                if (imported.isEmpty()) error("La lista respondió correctamente, pero no contiene entradas M3U compatibles.")
-                                val (r, c, m) = importPlaylistItems(imported)
-                                PlaylistCatalog.saveSource(context, playlistUrl.trim())
-                                val total = r + c + m
-                                playlistMessage = if (total == 0) "La lista ya estaba importada; no hay enlaces nuevos." else "Lista importada: $r radios · $c canales · $m películas."
-                            } catch (error: Exception) {
-                                playlistMessage = "No se pudo importar: ${error.message?.take(110) ?: "revise la URL"}"
-                            } finally { importingPlaylist = false }
+                    Button(
+                        enabled = !importingPlaylist && (playlistUrl.startsWith("https://", true) || playlistUrl.startsWith("http://", true)),
+                        onClick = {
+                            importingPlaylist = true; playlistMessage = null
+                            scope.launch {
+                                try {
+                                    val imported = loadPlaylist(playlistUrl.trim())
+                                    if (imported.isEmpty()) error("La lista respondió correctamente, pero no contiene entradas M3U compatibles.")
+                                    val (r, c, m) = withContext(Dispatchers.Default) {
+                                        PlaylistCatalog.importAndPersist(context, playlistUrl.trim(), imported)
+                                    }
+                                    val total = r + c + m
+                                    playlistMessage = if (total == 0) "La lista ya estaba importada; no hay enlaces nuevos." else "Lista guardada: $r radios · $c canales · $m películas."
+                                } catch (error: Exception) {
+                                    playlistMessage = "No se pudo importar: ${error.message?.take(110) ?: "revise la URL"}"
+                                } finally { importingPlaylist = false }
+                            }
                         }
-                    }) { if (importingPlaylist) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Importar") }
+                    ) { if (importingPlaylist) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Importar") }
                 },
                 dismissButton = { TextButton(onClick = { if (!importingPlaylist) showPlaylistDialog = false }) { Text("Cerrar") } }
             )
@@ -234,7 +236,7 @@ fun HomeHub(
         ) {
             Text("+ Agregar lista IPTV (M3U)", color = NavyS, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
-        Text("Las listas se guardan permanentemente.", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+        Text("Las listas se guardan en el teléfono de forma permanente.", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
@@ -278,9 +280,9 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CardBgS), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Versión 2.9", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Versión 3.0 · Kuntur Player", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("Aplicación de entretenimiento IPTV", color = Color.White.copy(0.65f), fontSize = 12.sp)
+                Text("Listas M3U guardadas en el dispositivo", color = Color.White.copy(0.65f), fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -382,17 +384,17 @@ fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
     }
 }
 
-private suspend fun importPlaylistItems(items: List<MediaItem>): Triple<Int, Int, Int> =
-    withContext(Dispatchers.Default) { PlaylistCatalog.importItems(items) }
-
 private suspend fun loadPlaylist(sourceUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
-    require(sourceUrl.startsWith("https://", ignoreCase = true)) { "Use un enlace HTTPS directo a la lista M3U." }
-    val connection = (URL(sourceUrl).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 12_000
-        readTimeout = 20_000
+    val url = sourceUrl.trim()
+    require(url.startsWith("https://", true) || url.startsWith("http://", true)) {
+        "Use un enlace http:// o https:// directo a la lista M3U."
+    }
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 20_000
+        readTimeout = 120_000
         instanceFollowRedirects = true
         requestMethod = "GET"
-        setRequestProperty("User-Agent", "KunturMediaPro/3.0")
+        setRequestProperty("User-Agent", "KunturMediaPro/3.1")
         setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/x-mpegurl, application/x-mpegURL, text/plain, */*")
     }
     try {
@@ -408,8 +410,6 @@ private suspend fun loadPlaylist(sourceUrl: String): List<MediaItem> = withConte
             }
             error(detail)
         }
-        val declaredLength = connection.contentLengthLong
-        require(declaredLength <= 64L * 1024L * 1024L || declaredLength < 0L) { "La lista supera el límite de 64 MB." }
         InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
             M3uPlaylistParser.parse(reader)
         }
