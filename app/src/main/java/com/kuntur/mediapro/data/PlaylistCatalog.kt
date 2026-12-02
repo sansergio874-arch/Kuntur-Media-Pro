@@ -6,14 +6,10 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 
 /**
- * Catálogo dinámico: bases oficiales + listas M3U importadas,
- * separadas en radios, canales y películas.
- * Las listas se guardan de forma permanente en SharedPreferences.
+ * Catálogo: base oficial + listas M3U importadas.
+ * Las listas se guardan en disco y se cargan al abrir (sin re-descargar).
  */
 object PlaylistCatalog {
-
-    private const val PREFS = "kuntur_iptv_sources"
-    private const val KEY_SOURCES = "sources"
 
     val radios: SnapshotStateList<MediaItem> = mutableStateListOf<MediaItem>().apply {
         try { addAll(MediaRepository.radios) } catch (_: Throwable) {}
@@ -25,6 +21,9 @@ object PlaylistCatalog {
         try { addAll(MediaRepository.movies) } catch (_: Throwable) {}
     }
 
+    @Volatile
+    private var loadedFromDisk = false
+
     fun knownUrls(): HashSet<String> {
         val set = HashSet<String>()
         try {
@@ -33,6 +32,18 @@ object PlaylistCatalog {
             movies.forEach { set.add(it.streamUrl) }
         } catch (_: Throwable) {}
         return set
+    }
+
+    /** Carga todo lo guardado en disco una sola vez (rápido, sin red). */
+    @Synchronized
+    fun loadFromDisk(context: Context) {
+        if (loadedFromDisk) return
+        loadedFromDisk = true
+        try {
+            val cached = CatalogStore.loadAllItems(context)
+            if (cached.isEmpty()) return
+            importItems(cached)
+        } catch (_: Throwable) {}
     }
 
     @Synchronized
@@ -55,49 +66,37 @@ object PlaylistCatalog {
         Triple(newRadios.size, newChannels.size, newMovies.size)
     }
 
-    /** Guarda la URL de forma permanente. */
-    fun saveSource(context: Context, url: String) {
-        try {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val set = HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty())
-            set.add(url.trim())
-            prefs.edit().putStringSet(KEY_SOURCES, set).commit()
-        } catch (_: Throwable) {}
+    /** Importa, guarda en disco de forma definitiva y actualiza el catálogo en memoria. */
+    fun importAndPersist(context: Context, sourceUrl: String, items: List<MediaItem>): Triple<Int, Int, Int> {
+        CatalogStore.writeItems(context, sourceUrl, items)
+        return importItems(items)
     }
 
-    /**
-     * Elimina una URL específica, limpia el catálogo y deja solo la base.
-     * Las demás listas se recargan al reiniciar la app (LaunchedEffect).
-     */
+    fun saveSource(context: Context, url: String) {
+        CatalogStore.saveSourceUrl(context, url)
+    }
+
     fun removeSource(context: Context, url: String) {
         try {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // Copia nueva del set (evita el bug de SharedPreferences con el mismo Set)
-            val set = HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty())
-            val target = url.trim()
-            set.remove(target)
-            // También intentar sin espacios / con variaciones
-            set.removeAll { it.trim() == target }
-            prefs.edit().putStringSet(KEY_SOURCES, set).commit()
-            resetToBase()
+            CatalogStore.removeSourceUrl(context, url)
+            rebuildFromDisk(context)
         } catch (_: Throwable) {}
     }
 
-    fun savedSources(context: Context): List<String> {
-        return try {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            HashSet(prefs.getStringSet(KEY_SOURCES, emptySet()).orEmpty()).toList()
-        } catch (_: Throwable) {
-            emptyList()
-        }
-    }
+    fun savedSources(context: Context): List<String> = CatalogStore.savedSources(context)
 
-    /** Elimina todas las listas importadas y restaura el catálogo base. */
     fun clearImported(context: Context) {
         try {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+            CatalogStore.clearAll(context)
             resetToBase()
+            loadedFromDisk = true
         } catch (_: Throwable) {}
+    }
+
+    private fun rebuildFromDisk(context: Context) {
+        resetToBase()
+        loadedFromDisk = false
+        loadFromDisk(context)
     }
 
     private fun resetToBase() {
