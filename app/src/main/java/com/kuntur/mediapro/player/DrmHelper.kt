@@ -46,7 +46,6 @@ object DrmHelper {
             )
         if (isLive) {
             try {
-                // Target offset más alto = más buffer en vivo = menos cortes
                 builder.setLiveConfiguration(
                     MediaItem.LiveConfiguration.Builder()
                         .setTargetOffsetMs(8_000)
@@ -73,6 +72,7 @@ object DrmHelper {
         return when {
             path.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
             path.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            path.endsWith(".ts") || path.contains(".ts?") || path.contains("/live/") -> MimeTypes.VIDEO_MP2T
             path.endsWith(".mp3") || path.contains("mp3") -> MimeTypes.AUDIO_MPEG
             path.endsWith(".aac") || path.contains("/aac") -> MimeTypes.AUDIO_AAC
             path.endsWith(".mp4") || path.endsWith(".m4a") -> MimeTypes.VIDEO_MP4
@@ -87,7 +87,7 @@ object DrmHelper {
         if (c.contains("radio") || c == "tv") return true
         val u = url.lowercase()
         return u.contains("stream") || u.contains("live") || u.contains("ice") ||
-            u.contains(".m3u8") ||
+            u.contains(".m3u8") || u.contains(".ts") ||
             (!u.contains(".mp4") && !u.contains(".webm") && !u.contains(".mkv") && !u.contains(".mov"))
     }
 }
