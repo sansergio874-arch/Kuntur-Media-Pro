@@ -8,7 +8,6 @@ on:
 permissions:
   contents: write
 
-# Solo una compilación activa por rama
 concurrency:
   group: kuntur-apk-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +27,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
@@ -35,12 +39,15 @@ jobs:
           cache-disabled: true
 
       - name: Write local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties || true
-
-      - name: Install Android SDK components
         run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la $ANDROID_HOME || true
+
+      - name: Install platform and build-tools
+        run: |
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" || true
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
 
       - name: Build Debug APK
         env:
@@ -49,10 +56,11 @@ jobs:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2g"
         run: |
           set -o pipefail
+          chmod +x ./gradlew || true
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
+            ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
           else
-            gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
+            gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
           fi
 
       - name: Show errors on failure
@@ -60,10 +68,10 @@ jobs:
         run: |
           echo "=== ERRORES PRINCIPALES ==="
           if [ -f build.log ]; then
-            grep -E "error:|e: |FAILED|Exception|What went wrong|Could not resolve|Unresolved reference" build.log | head -80 || true
+            grep -E "error:|e: |FAILED|Exception|What went wrong|Could not resolve|Unresolved reference|BUILD FAILED" build.log | head -100 || true
             echo ""
-            echo "=== ÚLTIMAS 80 LÍNEAS ==="
-            tail -80 build.log
+            echo "=== ÚLTIMAS 100 LÍNEAS ==="
+            tail -100 build.log
           fi
 
       - name: Upload build log on failure
@@ -120,9 +128,6 @@ jobs:
             4. Instale el APK
 
             No envíe el APK por WhatsApp (se corrompe).
-
-            ---
-            **Commit:** ${{ github.event.head_commit.message }}
           files: |
             dist/Kuntur-Media-Pro.apk
             dist/Kuntur-Media-Pro.zip
