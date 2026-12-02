@@ -15,11 +15,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,18 +41,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.kuntur.mediapro.billing.BillingConfig
-import com.kuntur.mediapro.billing.DeviceId
-import com.kuntur.mediapro.billing.PurchaseManager
-import com.kuntur.mediapro.billing.SubscriptionApi
-import com.kuntur.mediapro.billing.TransactionManager
 import com.kuntur.mediapro.data.FavoritesManager
 import com.kuntur.mediapro.data.MediaItem
 import com.kuntur.mediapro.player.StreamPlayerFactory
 import com.kuntur.mediapro.ui.LogoImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private val NavyUi = Color(0xFF0A1628)
 private val CardBgUi = Color(0xFF1A2D45)
@@ -82,7 +72,6 @@ fun applyQuality(player: ExoPlayer, quality: VideoQuality) {
 @Composable
 fun MediaRow(item: MediaItem, onPlay: (MediaItem) -> Unit, onFavoriteChanged: (() -> Unit)? = null) {
     val context = LocalContext.current
-    val unlocked = canAccess(context, item)
     var isFav by remember(item.id) { mutableStateOf(FavoritesManager.isFavorite(context, item.id)) }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).shadow(4.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)), colors = CardDefaults.cardColors(containerColor = CardBgUi), shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -91,19 +80,14 @@ fun MediaRow(item: MediaItem, onPlay: (MediaItem) -> Unit, onFavoriteChanged: ((
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(item.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                    Text(if (unlocked) item.category else "${item.category} · Bloqueado", color = Color.White.copy(0.45f), fontSize = 12.sp)
+                    Text(item.category, color = Color.White.copy(0.45f), fontSize = 12.sp)
                 }
             }
             IconButton(onClick = { isFav = FavoritesManager.toggle(context, item.id); onFavoriteChanged?.invoke() }) {
                 Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = "Favorito", tint = if (isFav) Color(0xFFE53935) else GoldUi)
             }
             IconButton(onClick = { onPlay(item) }) {
-                when {
-                    item.isPremium && unlocked -> Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF4CAF50))
-                    item.isPremium -> Icon(Icons.Default.Star, null, tint = GoldUi)
-                    unlocked -> Icon(Icons.Default.PlayArrow, null, tint = GoldUi)
-                    else -> Icon(Icons.Default.Lock, null, tint = GoldUi)
-                }
+                Icon(Icons.Default.PlayArrow, null, tint = GoldUi)
             }
         }
     }
@@ -298,126 +282,5 @@ fun PlayerScreen(item: MediaItem, player: ExoPlayer, onBack: () -> Unit, onStop:
             },
             confirmButton = { TextButton(onClick = { showQualityMenu = false }) { Text("Cerrar", color = GoldUi) } }
         )
-    }
-}
-
-@Composable
-fun PlansScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var statusLabel by remember { mutableStateOf(PurchaseManager.getStatusLabel(context)) }
-    var txCode by remember { mutableStateOf(PurchaseManager.getTransactionCode(context)) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(TransactionManager.getHistory(context)) }
-    var isOwner by remember { mutableStateOf(PurchaseManager.isOwnerDevice(context)) }
-    var selectedPlanForAdmin by remember { mutableStateOf(PurchaseManager.getCurrentPlan(context)) }
-    val current = PurchaseManager.getCurrentPlan(context)
-    val approved = PurchaseManager.isApproved(context)
-    val backendOk = BillingConfig.isConfigured
-
-    fun refreshStatus() {
-        statusLabel = PurchaseManager.getStatusLabel(context)
-        txCode = PurchaseManager.getTransactionCode(context)
-        history = TransactionManager.getHistory(context)
-        isOwner = PurchaseManager.isOwnerDevice(context)
-    }
-
-    fun refreshFromServer() {
-        if (!backendOk) { message = "Cuando se confirme su pago, el plan se activará."; return }
-        scope.launch {
-            loading = true; message = null
-            val deviceId = DeviceId.get(context)
-            val result = withContext(Dispatchers.IO) { SubscriptionApi.latestApproved(deviceId) }
-            result.onSuccess { sub ->
-                if (sub != null) {
-                    PurchaseManager.applyRemoteApproved(context, sub.planId, sub.transactionCode)
-                    TransactionManager.updateStatus(context, sub.transactionCode, "approved")
-                    refreshStatus(); message = "Plan activado: ${sub.planName}"
-                } else message = "Aún no hay activación. Espere la confirmación del pago."
-            }.onFailure { message = it.message ?: "Error de red" }
-            loading = false
-        }
-    }
-
-    fun requestPlan(planId: String, planName: String, price: Int) {
-        scope.launch {
-            loading = true; message = null
-            if (!backendOk) {
-                val localCode = "KNT-${planId.take(3).uppercase()}-${(1000..9999).random()}"
-                PurchaseManager.requestPlan(context, planId, localCode)
-                TransactionManager.createTransaction(context, planId, planName, price, localCode, "pending")
-                selectedPlanForAdmin = planId; refreshStatus()
-                message = "Solicitud creada. Yapee S/ $price al ${BillingConfig.YAPE_NUMBER} e indique el código $localCode."
-                loading = false; return@launch
-            }
-            val deviceId = DeviceId.get(context)
-            val result = withContext(Dispatchers.IO) { SubscriptionApi.createPending(deviceId, planId, planName, price) }
-            result.onSuccess { sub ->
-                PurchaseManager.requestPlan(context, planId, sub.transactionCode)
-                TransactionManager.createTransaction(context, planId, planName, price, sub.transactionCode, "pending")
-                selectedPlanForAdmin = planId; refreshStatus()
-                message = "Solicitud registrada. Yapee S/ $price al ${BillingConfig.YAPE_NUMBER} e indique ${sub.transactionCode}."
-            }.onFailure { message = it.message ?: "No se pudo registrar" }
-            loading = false
-        }
-    }
-
-    fun activatePlanAsOwner() {
-        val ok = PurchaseManager.activatePendingAsOwner(context)
-        if (ok) {
-            TransactionManager.updateStatus(context, txCode.ifBlank { "ADMIN" }, "approved")
-            refreshStatus(); message = "Plan activado."
-        } else message = "Solicite un plan primero."
-    }
-
-    LazyColumn(Modifier.fillMaxSize().background(NavyUi), contentPadding = PaddingValues(18.dp)) {
-        item {
-            TextButton(onClick = onBack) { Text("← Volver", color = GoldUi) }
-            Text("Planes", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Yape: ${BillingConfig.YAPE_NUMBER}", color = GoldUi, fontWeight = FontWeight.SemiBold)
-            Text(statusLabel, color = Color.White.copy(0.75f), fontSize = 14.sp)
-            if (txCode.isNotBlank()) Text("Código: $txCode", color = GoldUi, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp))
-            Text("Solicite un plan, realice el pago por Yape indicando el código y espere la activación.", color = Color.White.copy(0.55f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(12.dp))
-            if (backendOk) Button(onClick = { refreshFromServer() }, enabled = !loading, colors = ButtonDefaults.buttonColors(containerColor = GoldUi), modifier = Modifier.fillMaxWidth()) {
-                Text(if (loading) "Consultando…" else "Verificar activación", color = NavyUi, fontWeight = FontWeight.Bold)
-            }
-            if (message != null) Text(message!!, color = Color(0xFF81C784), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-            Spacer(Modifier.height(16.dp))
-        }
-        items(PurchaseManager.plans, key = { it.id }) { plan ->
-            val selected = current == plan.id
-            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF243B55) else CardBgUi), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(plan.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text("S/ ${plan.price}", color = GoldUi, fontWeight = FontWeight.Bold)
-                    }
-                    Text(plan.description, color = Color.White.copy(0.6f), fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = { selectedPlanForAdmin = plan.id; requestPlan(plan.id, plan.name, plan.price) }, enabled = !loading, colors = ButtonDefaults.buttonColors(containerColor = GoldUi), shape = RoundedCornerShape(10.dp)) {
-                        Text(when { selected && approved -> "Activo"; selected && !approved -> "Pendiente"; else -> "Solicitar plan" }, color = NavyUi)
-                    }
-                }
-            }
-        }
-        if (isOwner) {
-            item {
-                Spacer(Modifier.height(20.dp))
-                Text("Administración", color = GoldUi, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text("Active el plan pendiente tras confirmar el pago.", color = Color.White.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-                Button(onClick = { activatePlanAsOwner() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                    Text("Activar plan pendiente", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        if (history.isNotEmpty()) {
-            item { Spacer(Modifier.height(20.dp)); Text("Historial", color = Color.White, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(8.dp)) }
-            items(history.take(10), key = { it.id }) { tx ->
-                Text("${tx.createdAt} · ${tx.planName} · S/ ${tx.price} · ${tx.status}", color = Color.White.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
-            }
-        }
-        item { Spacer(Modifier.height(28.dp)) }
     }
 }
