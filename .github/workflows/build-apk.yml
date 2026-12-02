@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 
-# Solo una compilación activa por rama (los nuevos commits cancelan la anterior)
+# Solo una compilación activa por rama
 concurrency:
   group: kuntur-apk-${{ github.ref }}
   cancel-in-progress: true
@@ -28,30 +28,31 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.4'
-          # Caché habilitado (mucho más rápido en builds sucesivos)
-          cache-read-only: false
+          cache-disabled: true
 
       - name: Write local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties || true
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
 
       - name: Build Debug APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.parallel=true"
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2g"
         run: |
           set -o pipefail
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+            ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
           else
-            gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+            gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
           fi
 
       - name: Show errors on failure
@@ -98,7 +99,6 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          # Nombre más descriptivo: incluye la rama y el número de ejecución
           name: Kuntur-Media-Pro-${{ github.ref_name }}-${{ github.run_number }}
           path: |
             dist/Kuntur-Media-Pro.apk
