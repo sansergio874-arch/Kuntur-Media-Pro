@@ -1,6 +1,5 @@
 package com.kuntur.mediapro
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,7 +15,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,11 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
-import com.kuntur.mediapro.billing.BillingConfig
-import com.kuntur.mediapro.billing.DeviceId
-import com.kuntur.mediapro.billing.PurchaseManager
 import com.kuntur.mediapro.data.FavoritesManager
-import com.kuntur.mediapro.data.M3uPlaylistParser
 import com.kuntur.mediapro.data.MediaItem
 import com.kuntur.mediapro.data.PlaylistCatalog
 import com.kuntur.mediapro.player.DrmHelper
@@ -45,7 +39,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,10 +48,7 @@ private val NavyMidS = Color(0xFF132337)
 private val CardBgS = Color(0xFF1A2D45)
 private val GoldS = Color(0xFFE8B923)
 
-enum class AppSection { HOME, BROWSE, PLAYER, PLANS, FAVORITES, SETTINGS, TRANSLATOR }
-
-fun canAccess(context: Context, item: MediaItem): Boolean =
-    try { PurchaseManager.canAccess(context, item) } catch (_: Throwable) { true }
+enum class AppSection { HOME, BROWSE, PLAYER, FAVORITES, SETTINGS, TRANSLATOR }
 
 @Composable
 fun AppRoot(player: ExoPlayer) {
@@ -67,7 +57,6 @@ fun AppRoot(player: ExoPlayer) {
     var showSplash by remember { mutableStateOf(true) }
     var section by remember { mutableStateOf(AppSection.HOME) }
     var currentItem by remember { mutableStateOf<MediaItem?>(null) }
-    var accessDeniedMessage by remember { mutableStateOf<String?>(null) }
     var playErrorMessage by remember { mutableStateOf<String?>(null) }
     var browseInitialPage by remember { mutableStateOf(0) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
@@ -76,13 +65,11 @@ fun AppRoot(player: ExoPlayer) {
     var importingPlaylist by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-    LaunchedEffect(Unit) { delay(1200); showSplash = false }
+    LaunchedEffect(Unit) { delay(900); showSplash = false }
     LaunchedEffect(Unit) {
-        try {
-            PlaylistCatalog.savedSources(context).forEach { source ->
-                try { PlaylistCatalog.importItems(loadPlaylist(source)); yield() } catch (_: Throwable) {}
-            }
-        } catch (_: Throwable) {}
+        withContext(Dispatchers.IO) {
+            try { PlaylistCatalog.loadFromDisk(context) } catch (_: Throwable) {}
+        }
     }
 
     if (showSplash) { SplashScreen(); return }
@@ -94,9 +81,20 @@ fun AppRoot(player: ExoPlayer) {
                 Spacer(Modifier.height(24.dp))
                 Text("Kuntur Media Pro", color = GoldS, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
                 Spacer(Modifier.height(12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Home, null, tint = GoldS) }, label = { Text("Inicio", color = Color.White) }, selected = section == AppSection.HOME, onClick = { section = AppSection.HOME; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Mic, null, tint = GoldS) }, label = { Text("Traductor", color = Color.White) }, selected = section == AppSection.TRANSLATOR, onClick = { section = AppSection.TRANSLATOR; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
-                NavigationDrawerItem(icon = { Icon(Icons.Default.Settings, null, tint = GoldS) }, label = { Text("Configuraciones", color = Color.White) }, selected = section == AppSection.SETTINGS, onClick = { section = AppSection.SETTINGS; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Home, null, tint = GoldS) },
+                    label = { Text("Inicio", color = Color.White) },
+                    selected = section == AppSection.HOME,
+                    onClick = { section = AppSection.HOME; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Settings, null, tint = GoldS) },
+                    label = { Text("Configuraciones", color = Color.White) },
+                    selected = section == AppSection.SETTINGS,
+                    onClick = { section = AppSection.SETTINGS; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
                 Spacer(Modifier.weight(1f))
                 Text("Fuentes autorizadas únicamente", color = Color.White.copy(0.4f), fontSize = 11.sp, modifier = Modifier.padding(20.dp))
             }
@@ -108,76 +106,110 @@ fun AppRoot(player: ExoPlayer) {
                 title = { Text("Agregar lista IPTV (M3U)") },
                 text = {
                     Column {
-                        Text("Pegue la URL HTTPS de su lista M3U autorizada.", fontSize = 13.sp)
+                        Text("Pegue el enlace M3U / m3u_plus (http o https). Listas grandes (100k+) se guardan en el teléfono sin cerrar la app.", fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, singleLine = true, label = { Text("URL M3U") }, enabled = !importingPlaylist)
-                        playlistMessage?.let { Spacer(Modifier.height(8.dp)); Text(it, color = if (it.startsWith("Lista")) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                        playlistMessage?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, color = if (it.startsWith("Lista")) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                        if (importingPlaylist) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Importando… puede tardar varios minutos en listas muy grandes.", color = Color.White.copy(0.6f), fontSize = 12.sp)
+                        }
                     }
                 },
                 confirmButton = {
-                    Button(enabled = !importingPlaylist && playlistUrl.startsWith("https://", true), onClick = {
-                        importingPlaylist = true; playlistMessage = null
-                        scope.launch {
-                            try {
-                                val imported = loadPlaylist(playlistUrl.trim())
-                                PlaylistCatalog.saveSource(context, playlistUrl.trim())
-                                val (r, c, m) = PlaylistCatalog.importItems(imported)
-                                val total = r + c + m
-                                playlistMessage = if (total == 0) "No se encontraron entradas nuevas." else "Lista importada: $r radios · $c canales · $m películas."
-                            } catch (error: Exception) {
-                                playlistMessage = "No se pudo importar: ${error.message?.take(110) ?: "revise la URL"}"
-                            } finally { importingPlaylist = false }
+                    Button(
+                        enabled = !importingPlaylist && (playlistUrl.startsWith("https://", true) || playlistUrl.startsWith("http://", true)),
+                        onClick = {
+                            importingPlaylist = true; playlistMessage = null
+                            scope.launch {
+                                try {
+                                    val (r, c, m) = importPlaylistStreaming(context, playlistUrl.trim())
+                                    val total = r + c + m
+                                    playlistMessage = if (total == 0) {
+                                        "No se encontraron entradas en la lista."
+                                    } else {
+                                        "Lista guardada: $total canales ($r radios · $c TV · $m películas). Ya no se volverá a descargar."
+                                    }
+                                } catch (error: Exception) {
+                                    playlistMessage = "No se pudo importar: ${error.message?.take(120) ?: "revise la URL"}"
+                                } finally { importingPlaylist = false }
+                            }
                         }
-                    }) { if (importingPlaylist) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Importar") }
+                    ) { if (importingPlaylist) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Importar") }
                 },
                 dismissButton = { TextButton(onClick = { if (!importingPlaylist) showPlaylistDialog = false }) { Text("Cerrar") } }
             )
         }
-        if (accessDeniedMessage != null) {
-            AlertDialog(onDismissRequest = { accessDeniedMessage = null }, title = { Text("Contenido Premium") }, text = { Text(accessDeniedMessage!!) },
-                confirmButton = { Button(onClick = { accessDeniedMessage = null; section = AppSection.SETTINGS }, colors = ButtonDefaults.buttonColors(containerColor = GoldS)) { Text("Ir a Configuraciones", color = NavyS) } },
-                dismissButton = { TextButton(onClick = { accessDeniedMessage = null }) { Text("Cerrar", color = GoldS) } })
-        }
         if (playErrorMessage != null) {
-            AlertDialog(onDismissRequest = { playErrorMessage = null }, title = { Text("Error de reproducción") }, text = { Text(playErrorMessage!!) },
-                confirmButton = { Button(onClick = { playErrorMessage = null }, colors = ButtonDefaults.buttonColors(containerColor = GoldS)) { Text("Aceptar", color = NavyS) } })
+            AlertDialog(
+                onDismissRequest = { playErrorMessage = null },
+                title = { Text("Error de reproducción") },
+                text = { Text(playErrorMessage!!) },
+                confirmButton = {
+                    Button(onClick = { playErrorMessage = null }, colors = ButtonDefaults.buttonColors(containerColor = GoldS)) {
+                        Text("Aceptar", color = NavyS)
+                    }
+                }
+            )
         }
 
         fun startPlayback(item: MediaItem) {
-            if (!canAccess(context, item)) {
-                accessDeniedMessage = "Contenido Premium. Active un plan desde Configuraciones tras el pago por Yape."
-                return
-            }
-            currentItem = item
-            section = AppSection.PLAYER
-            try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
             try {
-                val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
-                val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
-                player.stop(); player.clearMediaItems(); player.setMediaItem(mi); player.prepare(); player.playWhenReady = true; player.play()
-            } catch (e: Exception) {
-                playErrorMessage = e.message?.take(120) ?: "No se pudo iniciar la reproducción."
+                if (item.streamUrl.isBlank()) {
+                    playErrorMessage = "Este canal no tiene enlace de reproducción."
+                    return
+                }
+                currentItem = item
+                section = AppSection.PLAYER
+                try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
+                try {
+                    val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
+                    val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
+                    player.playWhenReady = false
+                    player.stop()
+                    player.clearMediaItems()
+                    player.setMediaItem(mi)
+                    player.prepare()
+                    player.playWhenReady = true
+                    player.play()
+                } catch (e: Throwable) {
+                    playErrorMessage = e.message?.take(120) ?: "No se pudo iniciar la reproducción."
+                }
+            } catch (e: Throwable) {
+                playErrorMessage = e.message?.take(80) ?: "Error al abrir el canal."
             }
         }
 
         when (section) {
             AppSection.PLAYER -> if (currentItem != null) {
-                PlayerScreen(item = currentItem!!, player = player, onBack = { section = AppSection.BROWSE }, onStop = { try { player.stop(); player.clearMediaItems() } catch (_: Exception) {}; section = AppSection.BROWSE }, onToggleFavorite = { FavoritesManager.toggle(context, currentItem!!.id) })
+                PlayerScreen(
+                    item = currentItem!!,
+                    player = player,
+                    onBack = { section = AppSection.BROWSE },
+                    onStop = {
+                        try { player.stop(); player.clearMediaItems() } catch (_: Throwable) {}
+                        section = AppSection.BROWSE
+                    },
+                    onToggleFavorite = {
+                        try { FavoritesManager.toggle(context, currentItem!!.id) } catch (_: Throwable) {}
+                    }
+                )
             } else { section = AppSection.HOME }
-            AppSection.PLANS -> PlansScreen(onBack = { section = AppSection.SETTINGS })
             AppSection.FAVORITES -> FavoritesScreen(onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.SETTINGS -> SettingsScreen(
                 onBack = { section = AppSection.HOME },
                 onClearAll = { PlaylistCatalog.clearImported(context) },
-                onRemoveOne = { url -> PlaylistCatalog.removeSource(context, url) },
-                onPlans = { section = AppSection.PLANS }
+                onRemoveOne = { url -> PlaylistCatalog.removeSource(context, url) }
             )
-            AppSection.TRANSLATOR -> TranslatorScreen(onBack = { section = AppSection.HOME })
+            AppSection.TRANSLATOR -> { section = AppSection.HOME }
             AppSection.BROWSE -> BrowsePagerScreen(initialPage = browseInitialPage, onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.HOME -> HomeHub(
-                radioCount = try { PlaylistCatalog.radios.size } catch (_: Throwable) { 0 },
-                channelCount = try { PlaylistCatalog.channels.size } catch (_: Throwable) { 0 },
-                movieCount = try { PlaylistCatalog.movies.size } catch (_: Throwable) { 0 },
+                radioCount = try { PlaylistCatalog.radioTotal(context) } catch (_: Throwable) { 0 },
+                channelCount = try { PlaylistCatalog.channelTotal(context) } catch (_: Throwable) { 0 },
+                movieCount = try { PlaylistCatalog.movieTotal(context) } catch (_: Throwable) { 0 },
                 onMenu = { scope.launch { drawerState.open() } },
                 onRadios = { browseInitialPage = 0; section = AppSection.BROWSE },
                 onChannels = { browseInitialPage = 1; section = AppSection.BROWSE },
@@ -241,7 +273,7 @@ fun HomeHub(
         ) {
             Text("+ Agregar lista IPTV (M3U)", color = NavyS, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
-        Text("Las listas se guardan permanentemente.", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+        Text("Listas grandes se guardan en el teléfono (SQLite).", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
@@ -249,16 +281,11 @@ fun HomeHub(
 fun SettingsScreen(
     onBack: () -> Unit,
     onClearAll: () -> Unit,
-    onRemoveOne: (String) -> Unit,
-    onPlans: () -> Unit = {}
+    onRemoveOne: (String) -> Unit
 ) {
     val context = LocalContext.current
     var showClearConfirm by remember { mutableStateOf(false) }
     var sources by remember { mutableStateOf(try { PlaylistCatalog.savedSources(context) } catch (_: Throwable) { emptyList() }) }
-    var isOwner by remember { mutableStateOf(try { PurchaseManager.isOwnerDevice(context) } catch (_: Throwable) { false }) }
-    var unlockPin by remember { mutableStateOf("") }
-    var unlockMsg by remember { mutableStateOf<String?>(null) }
-    val deviceId = remember { try { DeviceId.get(context) } catch (_: Throwable) { "—" } }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -290,20 +317,10 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CardBgS), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Versión 2.9", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Versión 3.1 · Kuntur Player", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("ID de este dispositivo", color = Color.White.copy(0.55f), fontSize = 12.sp)
-                Text(deviceId, color = GoldS, fontSize = 12.sp)
+                Text("Soporte listas m3u_plus grandes (SQLite)", color = Color.White.copy(0.65f), fontSize = 12.sp)
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = onPlans,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = CardBgS),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text("Planes Premium y Yape", color = GoldS, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(16.dp))
         Text("Listas importadas", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -315,7 +332,7 @@ fun SettingsScreen(
                 Column(Modifier.padding(8.dp)) {
                     sources.forEach { url ->
                         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(url, color = Color.White.copy(0.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(url, color = Color.White.copy(0.75f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             IconButton(onClick = {
                                 onRemoveOne(url)
                                 sources = try { PlaylistCatalog.savedSources(context) } catch (_: Throwable) { emptyList() }
@@ -335,49 +352,6 @@ fun SettingsScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
             ) { Text("Eliminar todas las listas", color = Color.White) }
         }
-        Spacer(Modifier.height(16.dp))
-        Text("Yape: ${BillingConfig.YAPE_NUMBER}", color = GoldS, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(16.dp))
-        if (!isOwner) {
-            Text("Acceso técnico", color = Color.White.copy(0.4f), fontSize = 12.sp)
-            OutlinedTextField(
-                value = unlockPin,
-                onValueChange = { unlockPin = it },
-                label = { Text("Código") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    try {
-                        if (PurchaseManager.unlockOwnerMode(context, unlockPin)) {
-                            isOwner = true
-                            unlockPin = ""
-                            unlockMsg = "Modo propietario activado."
-                        } else {
-                            unlockMsg = "Código incorrecto."
-                            unlockPin = ""
-                        }
-                    } catch (_: Throwable) {
-                        unlockMsg = "No se pudo activar."
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = CardBgS)
-            ) { Text("Confirmar", color = GoldS) }
-            unlockMsg?.let {
-                Text(it, color = Color(0xFF81C784), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-        } else {
-            Text("Modo propietario activo", color = Color(0xFF81C784), fontSize = 13.sp)
-            TextButton(onClick = {
-                try { PurchaseManager.lockOwnerMode(context) } catch (_: Throwable) {}
-                isOwner = false
-            }) { Text("Desactivar", color = Color.White.copy(0.5f)) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text("Utilice únicamente fuentes autorizadas.", color = Color.White.copy(0.4f), fontSize = 12.sp)
     }
 }
 
@@ -402,18 +376,50 @@ fun SectionCard(title: String, subtitle: String, icon: ImageVector, onClick: () 
 
 @Composable
 fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
     var page by remember { mutableStateOf(initialPage.coerceIn(0, 2)) }
+    var search by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var offset by remember { mutableStateOf(0) }
+    var endReached by remember { mutableStateOf(false) }
     val titles = listOf("Radios", "Canales", "Películas")
-    val items = when (page) {
-        0 -> try { PlaylistCatalog.radios.toList() } catch (_: Throwable) { emptyList() }
-        1 -> try { PlaylistCatalog.channels.toList() } catch (_: Throwable) { emptyList() }
-        else -> try { PlaylistCatalog.movies.toList() } catch (_: Throwable) { emptyList() }
+    val categories = listOf("Radio", "TV", "Película")
+    val pageSize = 80
+
+    fun reload(reset: Boolean) {
+        if (reset) {
+            offset = 0
+            endReached = false
+            items = emptyList()
+        }
+        loadingMore = true
+        try {
+            val cat = categories[page]
+            val pageItems = PlaylistCatalog.queryPage(context, cat, if (reset) 0 else offset, pageSize, search)
+            items = if (reset) pageItems else items + pageItems
+            offset = (if (reset) 0 else offset) + pageItems.size
+            if (pageItems.size < pageSize) endReached = true
+        } catch (_: Throwable) {
+            endReached = true
+        }
+        loadingMore = false
     }
+
+    LaunchedEffect(page, search) { reload(true) }
+
     Column(Modifier.fillMaxSize().background(NavyS)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("← Inicio", color = GoldS) }
             Text(titles[page], color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         }
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            singleLine = true,
+            label = { Text("Buscar canal") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             titles.forEachIndexed { i, title ->
                 FilterChip(
@@ -426,6 +432,20 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
         }
         LazyColumn(contentPadding = PaddingValues(12.dp), modifier = Modifier.fillMaxSize()) {
             items(items, key = { it.id }) { item -> MediaRow(item = item, onPlay = onPlay) }
+            item {
+                if (!endReached) {
+                    LaunchedEffect(items.size) {
+                        if (!loadingMore) reload(false)
+                    }
+                    if (loadingMore) {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = GoldS, strokeWidth = 2.dp)
+                        }
+                    }
+                } else if (items.isEmpty()) {
+                    Text("Sin resultados. Importe una lista M3U desde Inicio.", color = Color.White.copy(0.5f), modifier = Modifier.padding(16.dp))
+                }
+            }
         }
     }
 }
@@ -434,7 +454,11 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
 fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val favIds = remember { try { FavoritesManager.getIds(context) } catch (_: Throwable) { emptySet() } }
-    val all = try { PlaylistCatalog.radios + PlaylistCatalog.channels + PlaylistCatalog.movies } catch (_: Throwable) { emptyList() }
+    val all = try {
+        PlaylistCatalog.queryPage(context, "TV", 0, 200, "") +
+            PlaylistCatalog.queryPage(context, "Radio", 0, 100, "") +
+            PlaylistCatalog.queryPage(context, "Película", 0, 100, "")
+    } catch (_: Throwable) { emptyList() }
     val favItems = all.filter { it.id in favIds }
     Column(Modifier.fillMaxSize().background(NavyS).padding(12.dp)) {
         TextButton(onClick = onBack) { Text("← Inicio", color = GoldS) }
@@ -445,20 +469,37 @@ fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
     }
 }
 
-private suspend fun loadPlaylist(sourceUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
-    val connection = (URL(sourceUrl).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15000
-        readTimeout = 20000
-        requestMethod = "GET"
-        setRequestProperty("User-Agent", "KunturMediaPro/2.9")
-    }
-    try {
-        connection.connect()
-        if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
-        InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
-            M3uPlaylistParser.parse(reader.readText())
+private suspend fun importPlaylistStreaming(context: android.content.Context, sourceUrl: String): Triple<Int, Int, Int> =
+    withContext(Dispatchers.IO) {
+        val url = sourceUrl.trim()
+        require(url.startsWith("https://", true) || url.startsWith("http://", true)) {
+            "Use un enlace http:// o https:// directo a la lista M3U."
         }
-    } finally {
-        connection.disconnect()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30_000
+            readTimeout = 300_000
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "KunturMediaPro/3.2")
+            setRequestProperty("Accept", "*/*")
+        }
+        try {
+            connection.connect()
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val detail = when (status) {
+                    401 -> "HTTP 401: autenticación requerida."
+                    403 -> "HTTP 403: acceso denegado."
+                    404 -> "HTTP 404: enlace no encontrado."
+                    in 500..599 -> "HTTP $status: servidor no disponible."
+                    else -> "HTTP $status"
+                }
+                error(detail)
+            }
+            InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
+                PlaylistCatalog.importStreaming(context, url, reader)
+            }
+        } finally {
+            connection.disconnect()
+        }
     }
-}

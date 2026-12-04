@@ -3,8 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val supabaseUrl = (System.getenv("SUPABASE_URL") ?: "").replace("\"", "\\\"")
-val supabaseAnonKey = (System.getenv("SUPABASE_ANON_KEY") ?: "").replace("\"", "\\\"")
 
 android {
     namespace = "com.kuntur.mediapro"
@@ -17,8 +15,6 @@ android {
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(27) ?: 27
         versionName = "2.9.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
 
-        buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
     }
 
     buildTypes {
