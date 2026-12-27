@@ -23,10 +23,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val exo = PlayerHolder.player ?: try {
-            StreamPlayerFactory.create(applicationContext).also { PlayerHolder.attach(it) }
-        } catch (_: Throwable) {
-            ExoPlayer.Builder(applicationContext).build().also { PlayerHolder.attach(it) }
+        val exo = PlayerHolder.player ?: StreamPlayerFactory.create(applicationContext).also {
+            PlayerHolder.attach(it)
         }
 
         try {

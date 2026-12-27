@@ -1,13 +1,46 @@
 package com.kuntur.mediapro.player
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaItem.DrmConfiguration
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 
 object DrmHelper {
+
+    fun createMediaSource(
+        context: Context,
+        videoUrl: String,
+        title: String,
+        isLive: Boolean,
+        headers: Map<String, String>
+    ): MediaSource {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(headers["User-Agent"] ?: "KunturMediaPro/3.2")
+            .setDefaultRequestProperties(headers)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaItem = createClearMediaItem(videoUrl, title, isLive)
+        val noRetryPolicy: LoadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(0) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
+            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
+        }
+        return DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(noRetryPolicy)
+            .createMediaSource(mediaItem)
+    }
+
 
     fun createProtectedMediaItem(
         videoUrl: String,
@@ -46,7 +79,6 @@ object DrmHelper {
             )
         if (isLive) {
             try {
-                // Target offset más alto = más buffer en vivo = menos cortes
                 builder.setLiveConfiguration(
                     MediaItem.LiveConfiguration.Builder()
                         .setTargetOffsetMs(8_000)
@@ -73,6 +105,7 @@ object DrmHelper {
         return when {
             path.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
             path.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            path.endsWith(".ts") || path.contains(".ts?") || path.contains("/live/") -> MimeTypes.VIDEO_MP2T
             path.endsWith(".mp3") || path.contains("mp3") -> MimeTypes.AUDIO_MPEG
             path.endsWith(".aac") || path.contains("/aac") -> MimeTypes.AUDIO_AAC
             path.endsWith(".mp4") || path.endsWith(".m4a") -> MimeTypes.VIDEO_MP4
@@ -87,7 +120,7 @@ object DrmHelper {
         if (c.contains("radio") || c == "tv") return true
         val u = url.lowercase()
         return u.contains("stream") || u.contains("live") || u.contains("ice") ||
-            u.contains(".m3u8") ||
+            u.contains(".m3u8") || u.contains(".ts") ||
             (!u.contains(".mp4") && !u.contains(".webm") && !u.contains(".mkv") && !u.contains(".mov"))
     }
 }

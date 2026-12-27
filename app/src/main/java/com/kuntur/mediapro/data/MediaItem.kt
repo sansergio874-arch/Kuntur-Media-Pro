@@ -6,7 +6,8 @@ data class MediaItem(
     val category: String,
     val streamUrl: String,
     val isPremium: Boolean = false,
-    val logoUrl: String? = null
+    val logoUrl: String? = null,
+    val requestHeaders: Map<String, String> = emptyMap()
 )
 
 /**

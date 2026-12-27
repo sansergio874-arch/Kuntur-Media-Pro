@@ -37,10 +37,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         try {
-            Thread.setDefaultUncaughtExceptionHandler { _, e ->
-                try {
-                    android.util.Log.e("KunturCrash", e.message ?: "crash", e)
-                } catch (_: Throwable) {}
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                android.util.Log.e("KunturCrash", error.message ?: "crash", error)
+                previousHandler?.uncaughtException(thread, error)
             }
         } catch (_: Throwable) {}
 
@@ -63,15 +63,9 @@ class MainActivity : ComponentActivity() {
                 StreamPlayerFactory.create(applicationContext).also {
                     try { PlayerHolder.attach(it) } catch (_: Throwable) {}
                 }
-            } catch (_: Throwable) {
-                try {
-                    ExoPlayer.Builder(applicationContext).build().also {
-                        try { PlayerHolder.attach(it) } catch (_: Throwable) {}
-                    }
-                } catch (e: Throwable) {
-                    bootError = e.message?.take(80)
-                    null
-                }
+            } catch (e: Throwable) {
+                bootError = e.message?.take(120) ?: "No se pudo configurar el reproductor."
+                null
             }
         } catch (e: Throwable) {
             bootError = e.message?.take(80)
