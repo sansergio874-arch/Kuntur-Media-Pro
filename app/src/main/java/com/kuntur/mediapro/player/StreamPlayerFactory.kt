@@ -17,7 +17,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 
 /**
- * ExoPlayer estable para IPTV: reintentos suaves, buffer amplio, sin extensiones frágiles.
+ * Reproductor IPTV sin reintentos automáticos.
  */
 object StreamPlayerFactory {
 
@@ -36,18 +36,10 @@ object StreamPlayerFactory {
 
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
 
-        // Reintentos cortos: evita fallo inmediato en redes inestables
-        val errorPolicy: LoadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(3) {
-            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                return when (loadErrorInfo.errorCount) {
-                    1 -> 800L
-                    2 -> 1_500L
-                    3 -> 3_000L
-                    else -> C.TIME_UNSET
-                }
-            }
-
-            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 3
+        // Sin reintentos automáticos: un error se informa y el usuario elige otro canal.
+        val errorPolicy: LoadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(0) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
+            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
         }
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
@@ -133,7 +125,7 @@ object StreamPlayerFactory {
             PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ->
                 "Este dispositivo no puede decodificar el stream."
             PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ->
-                "Se perdió la sincronización en vivo. Use Reintentar."
+                "Se perdió la sincronización del stream en vivo. Vuelva a seleccionar el canal."
             else -> error.message?.take(100) ?: "Error de reproducción (${error.errorCode})"
         }
     }
