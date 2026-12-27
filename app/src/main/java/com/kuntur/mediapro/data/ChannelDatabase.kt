@@ -191,7 +191,13 @@ class ChannelDatabase private constructor(context: Context) :
         }
     }
 
-    fun queryPage(category: String, offset: Int, limit: Int, search: String = ""): List<MediaItem> {
+    fun queryPage(
+        category: String,
+        offset: Int,
+        limit: Int,
+        search: String = "",
+        excludedUrls: Set<String> = emptySet()
+    ): List<MediaItem> {
         if (limit <= 0 || offset < 0) return emptyList()
         val out = ArrayList<MediaItem>(limit)
         val args = ArrayList<String>()
@@ -205,6 +211,10 @@ class ChannelDatabase private constructor(context: Context) :
         if (search.isNotBlank()) {
             where.append(" AND title LIKE ?")
             args.add("%${search.trim()}%")
+        }
+        if (excludedUrls.isNotEmpty()) {
+            where.append(" AND stream_url NOT IN (${excludedUrls.joinToString(",") { "?" }})")
+            args.addAll(excludedUrls)
         }
         val sql = "SELECT id,title,category,stream_url,logo_url,request_headers FROM channels WHERE $where ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
         args.add(limit.toString())
