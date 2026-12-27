@@ -163,7 +163,9 @@ object PlaylistCatalog {
         if (remaining <= 0) return basePage
         val dbOffset = (offset - base.size).coerceAtLeast(0)
         val dbPage = try {
-            ChannelDatabase.get(context).queryPage(category, dbOffset, remaining, search)
+            ChannelDatabase.get(context).queryPage(
+                category, dbOffset, remaining, search, base.map { it.streamUrl }.toSet()
+            )
         } catch (_: Throwable) { emptyList() }
         return basePage + dbPage
     }
