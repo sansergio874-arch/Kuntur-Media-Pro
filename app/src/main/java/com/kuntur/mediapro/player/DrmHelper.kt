@@ -1,13 +1,39 @@
 package com.kuntur.mediapro.player
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaItem.DrmConfiguration
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 
 object DrmHelper {
+
+    fun createMediaSource(
+        context: Context,
+        videoUrl: String,
+        title: String,
+        isLive: Boolean,
+        headers: Map<String, String>
+    ): MediaSource {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(headers["User-Agent"] ?: "KunturMediaPro/3.2")
+            .setDefaultRequestProperties(headers)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaItem = createClearMediaItem(videoUrl, title, isLive)
+        return DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(dataSourceFactory)
+            .createMediaSource(mediaItem)
+    }
+
 
     fun createProtectedMediaItem(
         videoUrl: String,
