@@ -144,6 +144,13 @@ object PlaylistCatalog {
         return Triple(r, c, m)
     }
 
+    fun favoriteItems(context: Context, ids: Set<String>): List<MediaItem> {
+        if (ids.isEmpty()) return emptyList()
+        val builtIn = MediaRepository.all().filter { it.id in ids }
+        val imported = ChannelDatabase.get(context).queryByIds(ids)
+        return (builtIn + imported).distinctBy { it.streamUrl }
+    }
+
     fun queryPage(context: Context, category: String, offset: Int, limit: Int, search: String = ""): List<MediaItem> {
         if (limit <= 0 || offset < 0) return emptyList()
         val base = when (category.lowercase()) {
