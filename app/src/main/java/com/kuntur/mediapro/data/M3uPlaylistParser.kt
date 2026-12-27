@@ -6,7 +6,7 @@ import java.security.MessageDigest
 
 /** Parser de listas IPTV M3U/M3U8 en streaming (apto para listas enormes). */
 object M3uPlaylistParser {
-    const val MAX_CHANNELS = 500_000
+    const val MAX_CHANNELS = 100_000
     private const val MAX_LINE_LENGTH = 65_536
 
     fun parse(content: String): List<MediaItem> = parse(content.reader())
@@ -35,7 +35,7 @@ object M3uPlaylistParser {
 
         while (true) {
             val rawLine = input.readLine() ?: break
-            if (rawLine.length > MAX_LINE_LENGTH) continue
+            if (rawLine.length > MAX_LINE_LENGTH) error("La lista contiene una línea demasiado larga.")
             val line = rawLine.trim()
             when {
                 line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
@@ -56,7 +56,7 @@ object M3uPlaylistParser {
                         parseHeader(token)?.let { (name, value) -> requestHeaders[name] = value }
                     }
                     if (normalizedUrl.isBlank() || !seenUrls.add(normalizedUrl)) {
-                        title = null; logo = null; group = null
+                        title = null; logo = null; group = null; requestHeaders.clear()
                         continue
                     }
                     if (count >= MAX_CHANNELS) break
