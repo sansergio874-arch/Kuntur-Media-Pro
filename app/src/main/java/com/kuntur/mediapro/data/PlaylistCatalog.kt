@@ -32,10 +32,16 @@ object PlaylistCatalog {
     fun refreshCounts(context: Context) {
         try {
             val db = ChannelDatabase.get(context)
-            dbRadioCount.value = db.countByCategory("Radio")
-            dbChannelCount.value = db.countByCategory("TV")
-            dbMovieCount.value = db.countByCategory("Película")
-            dbTotalCount.value = db.totalCount()
+            val radio = db.countByCategory("Radio")
+            val channel = db.countByCategory("TV")
+            val movie = db.countByCategory("Película")
+            val total = db.totalCount()
+            Snapshot.withMutableSnapshot {
+                dbRadioCount.value = radio
+                dbChannelCount.value = channel
+                dbMovieCount.value = movie
+                dbTotalCount.value = total
+            }
         } catch (_: Throwable) {}
     }
 
@@ -72,38 +78,41 @@ object PlaylistCatalog {
      */
     fun importStreaming(context: Context, sourceUrl: String, reader: Reader): Triple<Int, Int, Int> {
         val key = CatalogStore.sourceKey(sourceUrl)
+        val stagingKey = "$key#staging"
         val db = ChannelDatabase.get(context)
-        // Quitar importación previa de la misma fuente
-        try { db.removeSource(sourceUrl) } catch (_: Throwable) {}
-
+        db.removeStagedSource(stagingKey)
         var r = 0
         var c = 0
         var m = 0
+        var total = 0
         val batch = ArrayList<MediaItem>(500)
-
         fun flush() {
             if (batch.isEmpty()) return
-            db.insertBatch(ArrayList(batch), key)
+            db.insertBatch(batch, stagingKey)
             batch.clear()
         }
-
-        M3uPlaylistParser.parseStreaming(reader) { item ->
-            when (item.category.lowercase()) {
-                "radio" -> r++
-                "película", "pelicula" -> m++
-                else -> c++
+        try {
+            M3uPlaylistParser.parseStreaming(reader) { item ->
+                when (item.category.lowercase()) {
+                    "radio" -> r++
+                    "película", "pelicula" -> m++
+                    else -> c++
+                }
+                batch.add(item)
+                total++
+                if (batch.size >= 500) flush()
+                true
             }
-            batch.add(item)
-            if (batch.size >= 500) flush()
-            true
+            flush()
+            require(total > 0) { "La lista no contiene entradas compatibles; se conservó la lista anterior." }
+            db.commitStagedSource(sourceUrl, key, stagingKey, total)
+            CatalogStore.saveSourceUrl(context, sourceUrl)
+            refreshCounts(context)
+            Triple(r, c, m)
+        } catch (error: Throwable) {
+            try { db.removeStagedSource(stagingKey) } catch (_: Throwable) {}
+            throw error
         }
-        flush()
-
-        val total = r + c + m
-        db.upsertSource(sourceUrl, key, total)
-        CatalogStore.saveSourceUrl(context, sourceUrl)
-        refreshCounts(context)
-        return Triple(r, c, m)
     }
 
     fun importAndPersist(context: Context, sourceUrl: String, items: List<MediaItem>): Triple<Int, Int, Int> {
@@ -136,20 +145,20 @@ object PlaylistCatalog {
     }
 
     fun queryPage(context: Context, category: String, offset: Int, limit: Int, search: String = ""): List<MediaItem> {
-        val page = try {
-            ChannelDatabase.get(context).queryPage(category, offset, limit, search)
-        } catch (_: Throwable) {
-            emptyList()
-        }
-        if (offset == 0 && search.isBlank()) {
-            val base = when (category.lowercase()) {
-                "radio" -> MediaRepository.radios
-                "película", "pelicula" -> MediaRepository.movies
-                else -> MediaRepository.channels
-            }
-            return base + page
-        }
-        return page
+        if (limit <= 0 || offset < 0) return emptyList()
+        val base = when (category.lowercase()) {
+            "radio" -> MediaRepository.radios
+            "película", "pelicula" -> MediaRepository.movies
+            else -> MediaRepository.channels
+        }.filter { search.isBlank() || it.title.contains(search.trim(), ignoreCase = true) }
+        val basePage = if (offset < base.size) base.drop(offset).take(limit) else emptyList()
+        val remaining = limit - basePage.size
+        if (remaining <= 0) return basePage
+        val dbOffset = (offset - base.size).coerceAtLeast(0)
+        val dbPage = try {
+            ChannelDatabase.get(context).queryPage(category, dbOffset, remaining, search)
+        } catch (_: Throwable) { emptyList() }
+        return basePage + dbPage
     }
 
     fun savedSources(context: Context): List<String> {
