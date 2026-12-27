@@ -16,18 +16,21 @@ class ChannelDatabase private constructor(context: Context) :
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS channels (
-                id TEXT PRIMARY KEY NOT NULL,
+                id TEXT NOT NULL,
                 title TEXT NOT NULL,
                 category TEXT NOT NULL,
                 stream_url TEXT NOT NULL,
                 logo_url TEXT,
-                source_key TEXT NOT NULL
+                request_headers TEXT NOT NULL DEFAULT '',
+                source_key TEXT NOT NULL,
+                PRIMARY KEY(id, source_key)
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_cat ON channels(category)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_title ON channels(title)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_source ON channels(source_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_stream ON channels(stream_url)")
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS sources (
@@ -96,7 +99,7 @@ class ChannelDatabase private constructor(context: Context) :
         db.beginTransaction()
         try {
             val stmt = db.compileStatement(
-                "INSERT OR REPLACE INTO channels(id,title,category,stream_url,logo_url,source_key) VALUES(?,?,?,?,?,?)"
+                "INSERT OR REPLACE INTO channels(id,title,category,stream_url,logo_url,request_headers,source_key) VALUES(?,?,?,?,?,?,?)"
             )
             for (item in items) {
                 stmt.clearBindings()
@@ -105,7 +108,8 @@ class ChannelDatabase private constructor(context: Context) :
                 stmt.bindString(3, item.category)
                 stmt.bindString(4, item.streamUrl)
                 if (item.logoUrl.isNullOrBlank()) stmt.bindNull(5) else stmt.bindString(5, item.logoUrl)
-                stmt.bindString(6, sourceKey)
+                stmt.bindString(6, headersToJson(item.requestHeaders))
+                stmt.bindString(7, sourceKey)
                 stmt.executeInsert()
             }
             db.setTransactionSuccessful()
@@ -116,9 +120,9 @@ class ChannelDatabase private constructor(context: Context) :
 
     fun countByCategory(category: String): Int {
         val sql = when (category.lowercase()) {
-            "radio" -> "SELECT COUNT(*) FROM channels WHERE lower(category)='radio'"
-            "película", "pelicula" -> "SELECT COUNT(*) FROM channels WHERE lower(category) IN ('película','pelicula')"
-            else -> "SELECT COUNT(*) FROM channels WHERE lower(category) NOT IN ('radio','película','pelicula')"
+            "radio" -> "SELECT COUNT(DISTINCT stream_url) FROM channels WHERE lower(category)='radio'"
+            "película", "pelicula" -> "SELECT COUNT(DISTINCT stream_url) FROM channels WHERE lower(category) IN ('película','pelicula')"
+            else -> "SELECT COUNT(DISTINCT stream_url) FROM channels WHERE lower(category) NOT IN ('radio','película','pelicula')"
         }
         readableDatabase.rawQuery(sql, null).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
@@ -126,7 +130,7 @@ class ChannelDatabase private constructor(context: Context) :
     }
 
     fun totalCount(): Int {
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM channels", null).use { c ->
+        readableDatabase.rawQuery("SELECT COUNT(DISTINCT stream_url) FROM channels", null).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
         }
     }
@@ -144,7 +148,7 @@ class ChannelDatabase private constructor(context: Context) :
             where.append(" AND title LIKE ?")
             args.add("%${search.trim()}%")
         }
-        val sql = "SELECT id,title,category,stream_url,logo_url FROM channels WHERE $where ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
+        val sql = "SELECT id,title,category,stream_url,logo_url,request_headers FROM channels WHERE $where ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
         args.add(limit.toString())
         args.add(offset.toString())
         readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
@@ -153,6 +157,7 @@ class ChannelDatabase private constructor(context: Context) :
             val iCat = c.getColumnIndex("category")
             val iUrl = c.getColumnIndex("stream_url")
             val iLogo = c.getColumnIndex("logo_url")
+            val iHeaders = c.getColumnIndex("request_headers")
             while (c.moveToNext()) {
                 out.add(
                     MediaItem(
@@ -160,12 +165,24 @@ class ChannelDatabase private constructor(context: Context) :
                         title = c.getString(iTitle),
                         category = c.getString(iCat),
                         streamUrl = c.getString(iUrl),
-                        logoUrl = c.getString(iLogo)
+                        logoUrl = c.getString(iLogo),
+                        requestHeaders = headersFromJson(c.getString(iHeaders))
                     )
                 )
             }
         }
         return out
+    }
+
+    private fun headersToJson(headers: Map<String, String>): String =
+        org.json.JSONObject(headers).toString()
+
+    private fun headersFromJson(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val json = org.json.JSONObject(raw)
+            json.keys().asSequence().associateWith { json.optString(it) }
+        } catch (_: Throwable) { emptyMap() }
     }
 
     companion object {
