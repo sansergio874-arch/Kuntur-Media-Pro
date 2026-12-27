@@ -30,6 +30,7 @@ object M3uPlaylistParser {
         var title: String? = null
         var logo: String? = null
         var group: String? = null
+        val requestHeaders = LinkedHashMap<String, String>()
         var count = 0
 
         while (true) {
@@ -37,6 +38,9 @@ object M3uPlaylistParser {
             if (rawLine.length > MAX_LINE_LENGTH) continue
             val line = rawLine.trim()
             when {
+                line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                    parseHeader(line.substringAfter(':'))?.let { (name, value) -> requestHeaders[name] = value }
+                }
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     val displayName = displayName(line)
                     title = displayName.ifBlank {
@@ -47,6 +51,10 @@ object M3uPlaylistParser {
                 }
                 line.isNotBlank() && !line.startsWith("#") && isStreamUrl(line) -> {
                     val normalizedUrl = line.substringBefore('|').trim()
+                    val inlineHeaders = line.substringAfter('|', "").split('|')
+                    inlineHeaders.forEach { token ->
+                        parseHeader(token)?.let { (name, value) -> requestHeaders[name] = value }
+                    }
                     if (normalizedUrl.isBlank() || !seenUrls.add(normalizedUrl)) {
                         title = null; logo = null; group = null
                         continue
@@ -65,16 +73,33 @@ object M3uPlaylistParser {
                         category = category,
                         streamUrl = normalizedUrl,
                         isPremium = false,
-                        logoUrl = logoOk
+                        logoUrl = logoOk,
+                        requestHeaders = requestHeaders.toMap()
                     )
                     count++
                     if (!onItem(item)) break
                     title = null
                     logo = null
                     group = null
+                    requestHeaders.clear()
                 }
             }
         }
+    }
+
+    private fun parseHeader(raw: String): Pair<String, String>? {
+        val key = raw.substringBefore('=').trim().lowercase()
+        val value = raw.substringAfter('=', "").trim().trim('"', '\'')
+        if (value.isBlank()) return null
+        val name = when (key) {
+            "user-agent", "http-user-agent" -> "User-Agent"
+            "referer", "http-referrer" -> "Referer"
+            "origin" -> "Origin"
+            "cookie" -> "Cookie"
+            "authorization" -> "Authorization"
+            else -> return null
+        }
+        return name to value.take(2048)
     }
 
     private fun isStreamUrl(line: String): Boolean {
