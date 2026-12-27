@@ -40,6 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStreamReader
+import java.io.FilterReader
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -490,10 +492,7 @@ fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
         loading = true
         favItems = withContext(Dispatchers.IO) {
             val ids = try { FavoritesManager.getIds(context) } catch (_: Throwable) { emptySet() }
-            val all = PlaylistCatalog.queryPage(context, "TV", 0, 100_000, "") +
-                PlaylistCatalog.queryPage(context, "Radio", 0, 100_000, "") +
-                PlaylistCatalog.queryPage(context, "Película", 0, 100_000, "")
-            all.filter { it.id in ids }
+            PlaylistCatalog.favoriteItems(context, ids)
         }
         loading = false
     }
@@ -536,9 +535,23 @@ private suspend fun importPlaylistStreaming(context: android.content.Context, so
                 }
                 error(detail)
             }
-            InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
-                PlaylistCatalog.importStreaming(context, url, reader)
+            val declaredLength = connection.contentLengthLong
+            require(declaredLength <= 64L * 1024L * 1024L || declaredLength < 0L) {
+                "La lista supera el límite de 64 MB."
             }
+            val sourceReader = InputStreamReader(connection.inputStream, Charsets.UTF_8)
+            val limitedReader = object : FilterReader(sourceReader) {
+                private var totalChars = 0L
+                override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+                    val count = super.read(buffer, offset, length)
+                    if (count > 0) {
+                        totalChars += count
+                        if (totalChars > 64L * 1024L * 1024L) throw IOException("La lista supera el límite de 64 MB.")
+                    }
+                    return count
+                }
+            }
+            limitedReader.use { reader -> PlaylistCatalog.importStreaming(context, url, reader) }
         } finally {
             connection.disconnect()
         }
