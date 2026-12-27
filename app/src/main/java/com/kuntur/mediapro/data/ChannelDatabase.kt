@@ -148,6 +148,32 @@ class ChannelDatabase private constructor(context: Context) :
         }
     }
 
+    fun queryByIds(ids: Set<String>): List<MediaItem> {
+        if (ids.isEmpty()) return emptyList()
+        val out = ArrayList<MediaItem>()
+        ids.toList().chunked(500).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            val sql = "SELECT id,title,category,stream_url,logo_url,request_headers FROM channels WHERE id IN ($placeholders) AND rowid IN (SELECT MIN(rowid) FROM channels GROUP BY stream_url)"
+            readableDatabase.rawQuery(sql, chunk.toTypedArray()).use { c ->
+                while (c.moveToNext()) {
+                    val headers = try {
+                        val json = JSONObject(c.getString(5))
+                        json.keys().asSequence().associateWith { json.optString(it) }
+                    } catch (_: Throwable) { emptyMap() }
+                    out.add(MediaItem(
+                        id = c.getString(0),
+                        title = c.getString(1),
+                        category = c.getString(2),
+                        streamUrl = c.getString(3),
+                        logoUrl = c.getString(4),
+                        requestHeaders = headers
+                    ))
+                }
+            }
+        }
+        return out
+    }
+
     fun countByCategory(category: String): Int {
         val where = when (category.lowercase()) {
             "radio" -> "lower(category)='radio'"
