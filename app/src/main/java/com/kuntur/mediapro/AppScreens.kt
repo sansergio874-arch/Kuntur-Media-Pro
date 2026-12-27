@@ -393,7 +393,8 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
     val categories = listOf("Radio", "TV", "Película")
     val pageSize = 80
 
-    fun reload(reset: Boolean) {
+    suspend fun reload(reset: Boolean) {
+        if (loadingMore) return
         if (reset) {
             offset = 0
             endReached = false
@@ -401,18 +402,26 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
         }
         loadingMore = true
         try {
-            val cat = categories[page]
-            val pageItems = PlaylistCatalog.queryPage(context, cat, if (reset) 0 else offset, pageSize, search)
+            val requestOffset = if (reset) 0 else offset
+            val pageItems = withContext(Dispatchers.IO) {
+                PlaylistCatalog.queryPage(context, categories[page], requestOffset, pageSize, search)
+            }
             items = if (reset) pageItems else items + pageItems
-            offset = (if (reset) 0 else offset) + pageItems.size
+            offset = requestOffset + pageItems.size
             if (pageItems.size < pageSize) endReached = true
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             endReached = true
+        } finally {
+            loadingMore = false
         }
-        loadingMore = false
     }
 
-    LaunchedEffect(page, search) { reload(true) }
+    LaunchedEffect(page, search) {
+        endReached = false
+        offset = 0
+        items = emptyList()
+        reload(true)
+    }
 
     Column(Modifier.fillMaxSize().background(NavyS)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -440,8 +449,8 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
             items(items, key = { it.id }) { item -> MediaRow(item = item, onPlay = onPlay) }
             item {
                 if (!endReached) {
-                    LaunchedEffect(items.size) {
-                        if (!loadingMore) reload(false)
+                    LaunchedEffect(items.size, endReached) {
+                        if (!loadingMore && items.isNotEmpty()) reload(false)
                     }
                     if (loadingMore) {
                         Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
