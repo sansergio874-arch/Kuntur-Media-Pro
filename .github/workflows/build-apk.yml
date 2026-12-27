@@ -2,7 +2,7 @@ name: Build and Release APK
 
 on:
   push:
-    branches: [ main, 'repair/**' ]
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -48,9 +48,9 @@ jobs:
         run: |
           set -o pipefail
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
+            ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
           else
-            gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build.log
           fi
 
       - name: Show build errors on failure
