@@ -68,6 +68,15 @@ class ChannelDatabase private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_stream ON channels(stream_url)")
     }
 
+    /** Registra o actualiza los metadatos de una lista ya importada. */
+    fun upsertSource(url: String, sourceKey: String, count: Int) {
+        writableDatabase.replace("sources", null, ContentValues().apply {
+            put("url", url.trim())
+            put("source_key", sourceKey)
+            put("count", count)
+        })
+    }
+
     /** Cambia la versión activa solo después de completar la descarga y el parseo. */
     fun commitStagedSource(url: String, sourceKey: String, stagingKey: String, count: Int) {
         val db = writableDatabase
