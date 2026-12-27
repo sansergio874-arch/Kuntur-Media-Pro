@@ -11,6 +11,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 
 object DrmHelper {
 
@@ -29,8 +31,13 @@ object DrmHelper {
             .setAllowCrossProtocolRedirects(true)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         val mediaItem = createClearMediaItem(videoUrl, title, isLive)
+        val noRetryPolicy: LoadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(0) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
+            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
+        }
         return DefaultMediaSourceFactory(context)
             .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(noRetryPolicy)
             .createMediaSource(mediaItem)
     }
 
