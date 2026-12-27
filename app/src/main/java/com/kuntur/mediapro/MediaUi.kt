@@ -15,7 +15,6 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.BrightnessHigh
@@ -172,23 +171,6 @@ fun PlayerScreen(
         } catch (_: Throwable) {}
     }
 
-    fun retryPlayback() {
-        try {
-            errorMsg = null
-            isBuffering = true
-            val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
-            val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
-            player.stop()
-            player.clearMediaItems()
-            player.setMediaItem(mi)
-            player.prepare()
-            player.playWhenReady = true
-            player.play()
-        } catch (e: Throwable) {
-            errorMsg = e.message?.take(100) ?: "No se pudo reintentar."
-            isBuffering = false
-        }
-    }
 
     LaunchedEffect(isFullscreen) {
         try {
@@ -246,15 +228,6 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 try {
-                    // Recuperación automática en streams en vivo desfasados
-                    if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                        try {
-                            player.seekToDefaultPosition()
-                            player.prepare()
-                            player.play()
-                            return
-                        } catch (_: Throwable) {}
-                    }
                     errorMsg = StreamPlayerFactory.humanError(error)
                     isBuffering = false
                 } catch (_: Throwable) {
@@ -412,18 +385,8 @@ fun PlayerScreen(
                 ) {
                     Text(errorMsg!!, color = Color(0xFFFF8A80), fontSize = 14.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { retryPlayback() },
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldUi)
-                        ) {
-                            Icon(Icons.Default.Refresh, null, tint = NavyUi, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Reintentar", color = NavyUi)
-                        }
-                        OutlinedButton(onClick = { try { onBack() } catch (_: Throwable) {} }) {
-                            Text("Volver", color = GoldUi)
-                        }
+                    OutlinedButton(onClick = { try { onBack() } catch (_: Throwable) {} }) {
+                        Text("Volver a la lista", color = GoldUi)
                     }
                 }
             }
