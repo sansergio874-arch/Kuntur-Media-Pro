@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
 import com.kuntur.mediapro.data.FavoritesManager
 import com.kuntur.mediapro.data.MediaItem
+import com.kuntur.mediapro.data.MediaRepository
 import com.kuntur.mediapro.data.PlaylistCatalog
 import com.kuntur.mediapro.player.DrmHelper
 import com.kuntur.mediapro.player.PlayerHolder
