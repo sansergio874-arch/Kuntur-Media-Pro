@@ -213,9 +213,9 @@ fun AppRoot(player: ExoPlayer) {
             AppSection.TRANSLATOR -> { section = AppSection.HOME }
             AppSection.BROWSE -> BrowsePagerScreen(initialPage = browseInitialPage, onPlay = { startPlayback(it) }, onBack = { section = AppSection.HOME })
             AppSection.HOME -> HomeHub(
-                radioCount = try { PlaylistCatalog.radioTotal(context) } catch (_: Throwable) { 0 },
-                channelCount = try { PlaylistCatalog.channelTotal(context) } catch (_: Throwable) { 0 },
-                movieCount = try { PlaylistCatalog.movieTotal(context) } catch (_: Throwable) { 0 },
+                radioCount = MediaRepository.radios.size + PlaylistCatalog.dbRadioCount.value,
+                channelCount = MediaRepository.channels.size + PlaylistCatalog.dbChannelCount.value,
+                movieCount = MediaRepository.movies.size + PlaylistCatalog.dbMovieCount.value,
                 onMenu = { scope.launch { drawerState.open() } },
                 onRadios = { browseInitialPage = 0; section = AppSection.BROWSE },
                 onChannels = { browseInitialPage = 1; section = AppSection.BROWSE },
@@ -291,7 +291,13 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showClearConfirm by remember { mutableStateOf(false) }
-    var sources by remember { mutableStateOf(try { PlaylistCatalog.savedSources(context) } catch (_: Throwable) { emptyList() }) }
+    val scope = rememberCoroutineScope()
+    var sources by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loadingSources by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        sources = withContext(Dispatchers.IO) { PlaylistCatalog.savedSources(context) }
+        loadingSources = false
+    }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -300,7 +306,13 @@ fun SettingsScreen(
             text = { Text("¿Continuar?") },
             confirmButton = {
                 Button(
-                    onClick = { onClearAll(); sources = emptyList(); showClearConfirm = false },
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { onClearAll() }
+                            sources = emptyList()
+                            showClearConfirm = false
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
                 ) { Text("Eliminar todo", color = Color.White) }
             },
@@ -331,7 +343,9 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         Text("Listas importadas", color = Color.White, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
-        if (sources.isEmpty()) {
+        if (loadingSources) {
+            CircularProgressIndicator(color = GoldS)
+        } else if (sources.isEmpty()) {
             Text("No hay listas M3U guardadas.", color = Color.White.copy(0.45f), fontSize = 13.sp)
         } else {
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CardBgS), shape = RoundedCornerShape(14.dp)) {
@@ -340,8 +354,10 @@ fun SettingsScreen(
                         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(url, color = Color.White.copy(0.75f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             IconButton(onClick = {
-                                onRemoveOne(url)
-                                sources = try { PlaylistCatalog.savedSources(context) } catch (_: Throwable) { emptyList() }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { onRemoveOne(url) }
+                                    sources = withContext(Dispatchers.IO) { PlaylistCatalog.savedSources(context) }
+                                }
                             }) {
                                 Icon(Icons.Default.Delete, null, tint = Color(0xFFE53935))
                             }
@@ -468,19 +484,28 @@ fun BrowsePagerScreen(initialPage: Int, onPlay: (MediaItem) -> Unit, onBack: () 
 @Composable
 fun FavoritesScreen(onPlay: (MediaItem) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
-    val favIds = remember { try { FavoritesManager.getIds(context) } catch (_: Throwable) { emptySet() } }
-    val all = try {
-        PlaylistCatalog.queryPage(context, "TV", 0, 200, "") +
-            PlaylistCatalog.queryPage(context, "Radio", 0, 100, "") +
-            PlaylistCatalog.queryPage(context, "Película", 0, 100, "")
-    } catch (_: Throwable) { emptyList() }
-    val favItems = all.filter { it.id in favIds }
+    var favItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        loading = true
+        favItems = withContext(Dispatchers.IO) {
+            val ids = try { FavoritesManager.getIds(context) } catch (_: Throwable) { emptySet() }
+            val all = PlaylistCatalog.queryPage(context, "TV", 0, 100_000, "") +
+                PlaylistCatalog.queryPage(context, "Radio", 0, 100_000, "") +
+                PlaylistCatalog.queryPage(context, "Película", 0, 100_000, "")
+            all.filter { it.id in ids }
+        }
+        loading = false
+    }
     Column(Modifier.fillMaxSize().background(NavyS).padding(12.dp)) {
         TextButton(onClick = onBack) { Text("← Inicio", color = GoldS) }
         Text("Favoritos", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        if (favItems.isEmpty()) Text("Sin favoritos aún.", color = Color.White.copy(0.5f))
-        else LazyColumn { items(favItems, key = { it.id }) { MediaRow(item = it, onPlay = onPlay) } }
+        when {
+            loading -> CircularProgressIndicator(color = GoldS)
+            favItems.isEmpty() -> Text("Sin favoritos aún.", color = Color.White.copy(0.5f))
+            else -> LazyColumn { items(favItems, key = { it.id }) { MediaRow(item = it, onPlay = onPlay) } }
+        }
     }
 }
 
