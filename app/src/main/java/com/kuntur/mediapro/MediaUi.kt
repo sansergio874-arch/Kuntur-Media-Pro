@@ -7,6 +7,9 @@ import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -122,6 +125,7 @@ fun PlayerScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var isFav by remember(item.id) { mutableStateOf(FavoritesManager.isFavorite(context, item.id)) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var videoScale by remember(item.id) { mutableFloatStateOf(1f) }
     var currentQuality by remember { mutableStateOf(VideoQuality.MAX) }
     var showQualityMenu by remember { mutableStateOf(false) }
     var showBrightness by remember { mutableStateOf(false) }
@@ -325,7 +329,14 @@ fun PlayerScreen(
                         view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } catch (_: Throwable) {}
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(item.id) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            videoScale = (videoScale * zoom).coerceIn(0.8f, 3.5f)
+                        }
+                    }
+                    .graphicsLayer(scaleX = videoScale, scaleY = videoScale)
             )
 
             if (isFullscreen) {
