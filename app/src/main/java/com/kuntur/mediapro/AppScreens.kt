@@ -167,11 +167,17 @@ fun AppRoot(player: ExoPlayer) {
                 try { PlayerHolder.ensureService(context) } catch (_: Throwable) {}
                 try {
                     val live = DrmHelper.isLikelyLiveOrRadio(item.streamUrl, item.category)
-                    val mi = DrmHelper.createClearMediaItem(item.streamUrl, item.title, isLive = live)
+                    val mediaSource = DrmHelper.createMediaSource(
+                        context = context,
+                        videoUrl = item.streamUrl,
+                        title = item.title,
+                        isLive = live,
+                        headers = item.requestHeaders
+                    )
                     player.playWhenReady = false
                     player.stop()
                     player.clearMediaItems()
-                    player.setMediaItem(mi)
+                    player.setMediaSource(mediaSource)
                     player.prepare()
                     player.playWhenReady = true
                     player.play()
